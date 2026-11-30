@@ -1,0 +1,15 @@
+parameter,value,description
+num_aisles,20,Number of parallel aisles
+positions_per_aisle,40,Number of positions per aisle and shelf side
+levels,3,Number of shelf levels per position
+position_spacing_m,1,Distance between two adjacent picking points within an aisle
+aisle_spacing_m,4,Distance between the center lines of two adjacent aisles
+cross_aisle_to_position_m,2,Distance from a cross aisle to the first/last position of an aisle
+depot_in_front_of_aisle,10,Number of the aisle in front of which the depot is located
+depot_to_cross_aisle_m,3,Distance from the depot to the front cross aisle
+setup_time_per_tour_s,120,Fixed setup time per tour
+pick_time_per_line_s,15,Fixed picking time per order line (row in order_lines.csv) independent of the quantity; charged for every line even if several lines are picked at the same stop
+pick_time_per_unit_s,3,Additional picking time per unit of an order line (column quantity)
+cart_bins,6,Number of bins per cart (one order per bin)
+cart_max_weight_kg,120,Maximum load per cart
+walking_speed_m_per_s,0.8,Walking speed of a picker pushing a cart
