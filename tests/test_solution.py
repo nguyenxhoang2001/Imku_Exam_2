@@ -106,3 +106,11 @@ def test_unnecessary_and_invalid_stops_are_reported(solution):
 def test_number_of_tours_must_match_batches(solution):
     report = check_solution(broken(solution, tours=solution.tours[:1]))
     assert any("tours" in v for v in report.violations)
+
+
+def test_solution_export_lists_orders_and_stop_sequence(solution):
+    df = solution.to_frame()
+    assert df.columns == ["batch", "n_orders", "order_ids", "n_stops", "stops"]
+    row = df.row(1, named=True)
+    assert row["order_ids"] == "3"
+    assert row["stops"] == "depot > (1,1) > depot"

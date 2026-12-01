@@ -14,6 +14,12 @@ import polars as pl
 from src.instance import Instance
 from src.warehouse_graph import DEPOT, pick_node
 
+# Columns of the per-tour tables (Solution.tour_table and check_solution)
+TOUR_SCHEMA = {
+    "batch": pl.Int64, "n_orders": pl.Int64, "n_lines": pl.Int64, "n_stops": pl.Int64,
+    "weight_kg": pl.Float64, "distance_m": pl.Float64, "duration_s": pl.Float64,
+}
+
 
 @dataclass
 class Solution:
@@ -64,6 +70,49 @@ class Solution:
     @property
     def n_batches(self) -> int:
         return len(self.batches)
+
+    def to_frame(self) -> pl.DataFrame:
+        """Batches and stop sequences as a table (for the CSV output).
+        Stops are written as (aisle,position)."""
+
+        def label(node) -> str:
+            return "depot" if node == DEPOT else f"({node[1]},{node[2]})"
+
+        return pl.DataFrame(
+            {
+                "batch": list(range(self.n_batches)),
+                "n_orders": [len(b) for b in self.batches],
+                "order_ids": [" ".join(str(o) for o in b) for b in self.batches],
+                "n_stops": [len(t) - 2 for t in self.tours],
+                "stops": [" > ".join(label(n) for n in t) for t in self.tours],
+            }
+        )
+
+    def tour_table(self) -> pl.DataFrame:
+        """Key figures per tour, computed with the instance's distance matrix.
+        (check_solution computes the same columns independently via Dijkstra.)"""
+        inst, cfg = self.instance, self.instance.config
+        index = inst.warehouse.index
+        lines_per_order = dict(inst.order_lines.group_by("order_id").len().iter_rows())
+        rows = []
+        for b, (batch, tour) in enumerate(zip(self.batches, self.tours)):
+            pos = np.searchsorted(inst.order_ids, batch)  # order ID -> array position
+            t = np.array([index[n] for n in tour])
+            distance = float(inst.D[t[:-1], t[1:]].sum())
+            rows.append(
+                {
+                    "batch": b,
+                    "n_orders": len(batch),
+                    "n_lines": sum(lines_per_order[o] for o in batch),
+                    "n_stops": len(tour) - 2,
+                    "weight_kg": float(inst.order_weights[pos].sum()),
+                    "distance_m": distance,
+                    "duration_s": cfg.setup_time_per_tour_s
+                    + distance / cfg.walking_speed_m_per_s
+                    + float(inst.order_pick_times[pos].sum()),
+                }
+            )
+        return pl.DataFrame(rows, schema=TOUR_SCHEMA)
 
 
 # ---------------------------------------------------------------------------
@@ -217,11 +266,5 @@ def check_solution(solution: Solution, distances: GraphDistances | None = None) 
             }
         )
 
-    tours = pl.DataFrame(
-        rows,
-        schema={
-            "batch": pl.Int64, "n_orders": pl.Int64, "n_lines": pl.Int64, "n_stops": pl.Int64,
-            "weight_kg": pl.Float64, "distance_m": pl.Float64, "duration_s": pl.Float64,
-        },
-    )
+    tours = pl.DataFrame(rows, schema=TOUR_SCHEMA)
     return FeasibilityReport(feasible=not violations, violations=violations, tours=tours)
