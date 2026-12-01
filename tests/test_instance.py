@@ -3,33 +3,11 @@
 from datetime import date
 
 import numpy as np
-import polars as pl
 import pytest
 
-from src.data_loader import WarehouseData, add_line_weights
 from src.instance import InstanceGenerator
 from src.warehouse_graph import WarehouseGraph, pick_node
-from tests.conftest import make_storage_locations
-
-
-def make_data(config, articles, orders, order_lines) -> WarehouseData:
-    """Small WarehouseData from plain row lists (no cleaning needed)."""
-    articles = pl.DataFrame(
-        articles, schema=["article_id", "description", "weight_kg", "location_id"], orient="row"
-    )
-    orders = pl.DataFrame(orders, schema=["order_id", "order_date"], orient="row")
-    lines = pl.DataFrame(order_lines, schema=["order_id", "article_id", "quantity"], orient="row")
-    empty = pl.DataFrame()
-    return WarehouseData(
-        config=config,
-        storage_locations=make_storage_locations(config),
-        articles=articles,
-        orders=orders,
-        order_lines=add_line_weights(lines, articles),
-        removed_orders=empty,
-        removed_order_lines=empty,
-        overweight_orders=empty,
-    )
+from tests.conftest import make_data
 
 
 DAY1, DAY2 = date(2026, 12, 7), date(2026, 12, 8)
