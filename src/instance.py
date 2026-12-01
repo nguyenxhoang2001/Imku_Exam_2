@@ -126,6 +126,8 @@ class InstanceGenerator:
     def generate(self, day: int, n_orders: int | None = None, slotting: str = "chaotic") -> Instance:
         """Create the instance for day `day` (1-based), the first `n_orders`
         orders by ID (None = all orders of the day) and the given slotting."""
+        if not 1 <= day <= len(self.days):
+            raise ValueError(f"day must be between 1 and {len(self.days)}, got {day}")
         order_date = self.days[day - 1]
         orders = self.data.orders.filter(pl.col("order_date") == order_date).sort("order_id")
         if n_orders is not None:

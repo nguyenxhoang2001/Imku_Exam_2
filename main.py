@@ -24,6 +24,7 @@ from src.heuristic import solve_basic
 from src.instance import InstanceGenerator
 from src.solution import GraphDistances, check_solution
 from src.visualization import (
+    TOUR_COLORS,
     most_improved_batch,
     plot_slotting_comparison,
     plot_solution_tours,
@@ -105,20 +106,10 @@ def main() -> None:
     # --- Task 5 / 6: route plots of a small test instance --------------------
     if RUN_VISUALIZATION:
         fig_dir = OUTPUT_DIR / "figures" / "routes"
-        small = {
-            s: solve_basic(generator.generate(day=VIS_DAY, n_orders=VIS_N_ORDERS, slotting=s))
-            for s in ("chaotic", "frequency")
-        }
-        status_quo = small["chaotic"]
-        plot_two_opt_comparison(status_quo, most_improved_batch(status_quo),
-                                fig_dir / "tour_before_after_2opt.png")
-        plot_solution_tours(status_quo, fig_dir / f"tours_{status_quo.instance.name}.png")
-        plot_slotting_comparison(small["chaotic"], small["frequency"],
-                                 fig_dir / "tours_chaotic_vs_frequency.png")
-        if "extended" in HEURISTICS:
-            ext = solve(generator.generate(day=VIS_DAY, n_orders=VIS_N_ORDERS), "extended")
-            plot_solution_tours(ext, fig_dir / f"tours_{ext.instance.name}_extended.png")
-        print(f"Route plots written to {fig_dir}")
+        written, skipped = make_route_plots(generator, VIS_DAY, VIS_N_ORDERS, fig_dir)
+        print(f"Route plots: {len(written)} written to {fig_dir}")
+        for message in skipped:
+            print(f"  skipped: {message}")
 
     # --- Task 6 / 7: tables and figures --------------------------------------
     if RUN_EVALUATION and results:
@@ -141,6 +132,39 @@ def main() -> None:
         print(f"Tables written to {table_dir}, figures to {fig_dir}")
 
     print(f"Done in {time.perf_counter() - t_start:.1f} s")
+
+
+def make_route_plots(generator, day: int, n_orders: int | None, fig_dir: Path,
+                     max_tours: int = len(TOUR_COLORS)) -> tuple[list[Path], list[str]]:
+    """Route plots of a small test instance (Task 5 / 6).
+
+    A plot whose solution has more than `max_tours` tours is skipped (and
+    reported) instead of stopping the whole run."""
+    small = {
+        s: solve_basic(generator.generate(day=day, n_orders=n_orders, slotting=s))
+        for s in ("chaotic", "frequency")
+    }
+    status_quo = small["chaotic"]
+    plots = [
+        lambda: plot_two_opt_comparison(status_quo, most_improved_batch(status_quo),
+                                        fig_dir / "tour_before_after_2opt.png"),
+        lambda: plot_solution_tours(status_quo, fig_dir / f"tours_{status_quo.instance.name}.png",
+                                    max_tours),
+        lambda: plot_slotting_comparison(small["chaotic"], small["frequency"],
+                                         fig_dir / "tours_chaotic_vs_frequency.png", max_tours),
+    ]
+    if "extended" in HEURISTICS:
+        ext = solve(generator.generate(day=day, n_orders=n_orders), "extended")
+        plots.append(lambda: plot_solution_tours(
+            ext, fig_dir / f"tours_{ext.instance.name}_extended.png", max_tours))
+
+    written, skipped = [], []
+    for plot in plots:
+        try:
+            written.append(plot())
+        except ValueError as error:  # too many tours to draw readably
+            skipped.append(str(error))
+    return written, skipped
 
 
 def _path(path: Path) -> Path:

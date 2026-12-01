@@ -96,3 +96,9 @@ def test_frequency_instance_uses_new_pick_locations(generator):
 def test_unknown_slotting_raises(generator):
     with pytest.raises(ValueError):
         generator.generate(day=1, slotting="abc")
+
+
+@pytest.mark.parametrize("day", [0, -1, 3])
+def test_day_outside_the_data_raises(generator, day):
+    with pytest.raises(ValueError):
+        generator.generate(day=day)
