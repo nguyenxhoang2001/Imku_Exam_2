@@ -4,10 +4,12 @@ Orders are referred to by their position k in the instance
 (instance.order_ids[k] is the order ID), pick locations by their index in
 the distance matrix D.
 """
+import time
 
 import numpy as np
 
 from src.instance import Instance
+from src.solution import Solution
 
 # Tolerance for "delta < 0", so that rounding noise is not seen as an improvement
 EPSILON = 1e-9
@@ -109,19 +111,6 @@ def nearest_neighbor_tour(nodes: np.ndarray, D: np.ndarray, depot: int) -> np.nd
     return np.array(tour)
 
 
-def tour_length(tour: np.ndarray, D: np.ndarray) -> float:
-    """Return the walking distance of a tour in metres.
-
-    Args:
-        tour: tour as matrix indices, starting and ending at the depot
-        D: distance matrix
-
-    Returns:
-        sum of the distances between consecutive stops
-    """
-    return float(D[tour[:-1], tour[1:]].sum())
-
-
 def best_two_opt_move(tour: np.ndarray, D: np.ndarray) -> tuple[int, int, float]:
     """Find the 2-opt move with the smallest length change delta(i, j).
 
@@ -178,23 +167,21 @@ def two_opt(tour: np.ndarray, D: np.ndarray) -> np.ndarray:
     return tour
 
 
-def picking_heuristic(
-    instance: Instance,
-) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
+def picking_heuristic(instance: Instance) -> Solution:
     """Solve an instance with Algorithm 1: batching, nearest neighbour, 2-opt.
 
     Args:
         instance: the instance to solve
 
     Returns:
-        batches: order positions per batch
-        initial_tours: nearest-neighbour tour per batch (before 2-opt)
-        tours: tour per batch after 2-opt
+        the solution with the batches and their improved tours
     """
+    start_time = time.perf_counter()
     batches = construct_batches(instance)
-    initial_tours = [
-        nearest_neighbor_tour(batch_nodes(instance, batch), instance.D, instance.depot_idx)
-        for batch in batches
-    ]
-    tours = [two_opt(tour, instance.D) for tour in initial_tours]
-    return batches, initial_tours, tours
+    tours = []
+    for batch in batches:
+        nodes = batch_nodes(instance, batch)
+        initial_tour = nearest_neighbor_tour(nodes, instance.D, instance.depot_idx)
+        tours.append(two_opt(initial_tour, instance.D))
+    runtime = time.perf_counter() - start_time
+    return Solution(instance, batches, tours, heuristic="basic", runtime_s=runtime)

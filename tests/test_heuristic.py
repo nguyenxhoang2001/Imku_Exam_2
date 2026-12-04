@@ -18,11 +18,11 @@ from src.heuristic import (
     construct_batches,
     nearest_neighbor_tour,
     picking_heuristic,
-    tour_length,
     two_opt,
 )
 from src.instance import Instance
 from tests.conftest import make_instance, to_tour
+from src.solution import tour_length
 
 # Example used for batching and nearest neighbour (positions 0-4)
 EXAMPLE_ORDERS = [
@@ -117,15 +117,15 @@ def test_two_opt_without_possible_move(warehouse, stops):
 
 
 def test_picking_heuristic_example(example, warehouse):
-    batches, initial_tours, tours = picking_heuristic(example)
-    assert len(batches) == len(initial_tours) == len(tours) == 3
-    for batch, initial, tour in zip(batches, initial_tours, tours):
-        # same stops, starts and ends at the depot, never longer than before
-        assert sorted(tour.tolist()) == sorted(initial.tolist())
+    solution = picking_heuristic(example)
+    assert [batch.tolist() for batch in solution.batches] == [[1, 3], [0, 4], [2]]
+    for batch, tour in zip(solution.batches, solution.tours):
+        nodes = batch_nodes(example, batch)
+        initial = nearest_neighbor_tour(nodes, warehouse.D, warehouse.depot_idx)
+        # starts and ends at the depot, visits exactly N_b, never longer than NN
         assert tour[0] == tour[-1] == warehouse.depot_idx
-        assert set(tour[1:-1].tolist()) == set(batch_nodes(example, batch).tolist())
+        assert sorted(tour[1:-1].tolist()) == nodes.tolist()
         assert tour_length(tour, warehouse.D) <= tour_length(initial, warehouse.D)
-        
 
 
 def test_picking_heuristic_on_generated_instance(generator, warehouse):
@@ -133,10 +133,10 @@ def test_picking_heuristic_on_generated_instance(generator, warehouse):
     # 500003 at (1, 1), 2 kg. Start: 500002 (10 m from the depot). 500001 and
     # 500003 are both 1 m away -> smaller ID 500001. 500003 is left alone.
     instance = generator.generate(day=1)
-    batches, _, tours = picking_heuristic(instance)
-    assert [instance.order_ids[batch].tolist() for batch in batches] == [
+    solution = picking_heuristic(instance)
+    assert [instance.order_ids[batch].tolist() for batch in solution.batches] == [
         [500002, 500001],
         [500003],
     ]
-    assert tours[0].tolist() == to_tour(warehouse, [(1, 1), (1, 2)]).tolist()
-    assert [tour_length(tour, warehouse.D) for tour in tours] == pytest.approx([20.0, 18.0])
+    assert solution.tours[0].tolist() == to_tour(warehouse, [(1, 1), (1, 2)]).tolist()
+    assert solution.tour_lengths() == pytest.approx([20.0, 18.0])
