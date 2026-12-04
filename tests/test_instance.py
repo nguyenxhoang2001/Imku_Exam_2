@@ -1,63 +1,14 @@
-"""Tests for the instance generator (Task 3)."""
+"""Tests for the instance generator (Task 3).
 
-from datetime import date
+The small data set (ARTICLES, ORDERS, LINES) and the fixture `generator`
+are defined in conftest.py.
+"""
 
 import numpy as np
-import polars as pl
 import pytest
 
-from src.data_loader import WarehouseData, add_line_weights
-from src.instance import InstanceGenerator
-from src.warehouse_graph import WarehouseGraph, pick_node
-from tests.conftest import make_storage_locations
-
-
-def make_data(config, articles, orders, order_lines) -> WarehouseData:
-    """Small WarehouseData from plain row lists (no cleaning needed)."""
-    articles = pl.DataFrame(
-        articles, schema=["article_id", "description", "weight_kg", "location_id"], orient="row"
-    )
-    orders = pl.DataFrame(orders, schema=["order_id", "order_date"], orient="row")
-    lines = pl.DataFrame(order_lines, schema=["order_id", "article_id", "quantity"], orient="row")
-    empty = pl.DataFrame()
-    return WarehouseData(
-        config=config,
-        storage_locations=make_storage_locations(config),
-        articles=articles,
-        orders=orders,
-        order_lines=add_line_weights(lines, articles),
-        removed_orders=empty,
-        removed_order_lines=empty,
-        overweight_orders=empty,
-    )
-
-
-DAY1, DAY2 = date(2026, 12, 7), date(2026, 12, 8)
-
-# Location IDs in the small warehouse (36 per aisle: L pos1..6 x 3 levels, then R):
-#   1 = aisle 1, L, pos 1;  4 = aisle 1, L, pos 2;  37 = aisle 2, L, pos 1;
-#   109 = aisle 4, L, pos 1
-ARTICLES = [
-    (10001, "A", 2.0, 1),  # aisle 1, pos 1
-    (10002, "B", 1.5, 4),  # aisle 1, pos 2
-    (10003, "C", 3.0, 2),  # aisle 1, pos 1 (same pick location as A)
-    (10004, "D", 0.5, 109),  # aisle 4, pos 1
-]
-ORDERS = [(500003, DAY1), (500001, DAY1), (500002, DAY1), (500004, DAY2)]
-LINES = [
-    (500001, 10001, 2),
-    (500001, 10003, 1),
-    (500002, 10002, 4),
-    (500003, 10001, 1),
-    (500004, 10003, 1),
-    (500004, 10001, 1),
-]
-
-
-@pytest.fixture
-def generator(small_config):
-    data = make_data(small_config, ARTICLES, ORDERS, LINES)
-    return InstanceGenerator(data, WarehouseGraph.from_config(small_config))
+from src.warehouse_graph import pick_node
+from tests.conftest import DAY1, DAY2
 
 
 def test_days_are_sorted_dates(generator):

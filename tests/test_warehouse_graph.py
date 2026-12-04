@@ -11,11 +11,6 @@ import pytest
 from src.warehouse_graph import DEPOT, WarehouseGraph, pick_node
 
 
-@pytest.fixture
-def warehouse(small_config):
-    return WarehouseGraph.from_config(small_config)
-
-
 def test_graph_has_depot_pick_and_cross_nodes(warehouse):
     # 4 * 6 pick locations + 4 front + 4 back cross points + depot
     assert warehouse.graph.number_of_nodes() == 33
