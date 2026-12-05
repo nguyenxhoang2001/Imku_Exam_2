@@ -66,7 +66,7 @@ def construct_batches(instance: Instance) -> list[np.ndarray]:
     return batches
 
 
-def batch_nodes(instance: Instance, batch: np.ndarray) -> np.ndarray:
+def batch_nodes(instance: Instance, batch: np.ndarray | list[int]) -> np.ndarray:
     """Return the pick locations N_b of all orders in the batch.
 
     Each location appears only once, even if several orders share it, and
@@ -110,6 +110,23 @@ def nearest_neighbor_tour(nodes: np.ndarray, D: np.ndarray, depot: int) -> np.nd
     tour.append(depot)
     return np.array(tour)
 
+
+def construct_tours(
+    instance: Instance, batches: list[np.ndarray] | list[list[int]]
+) -> list[np.ndarray]:
+    """Build a nearest-neighbour tour for every batch (Algorithm 1, lines 9-10).
+
+    Args:
+        instance: the instance the batches belong to
+        batches: order positions per batch
+
+    Returns:
+        one tour [depot, t_1, ..., t_k, depot] per batch
+    """
+    return [
+        nearest_neighbor_tour(batch_nodes(instance, batch), instance.D, instance.depot_idx)
+        for batch in batches
+    ]
 
 def best_two_opt_move(tour: np.ndarray, D: np.ndarray) -> tuple[int, int, float]:
     """Find the 2-opt move with the smallest length change delta(i, j).
@@ -178,10 +195,6 @@ def picking_heuristic(instance: Instance) -> Solution:
     """
     start_time = time.perf_counter()
     batches = construct_batches(instance)
-    tours = []
-    for batch in batches:
-        nodes = batch_nodes(instance, batch)
-        initial_tour = nearest_neighbor_tour(nodes, instance.D, instance.depot_idx)
-        tours.append(two_opt(initial_tour, instance.D))
+    tours = [two_opt(tour, instance.D) for tour in construct_tours(instance, batches)]
     runtime = time.perf_counter() - start_time
     return Solution(instance, batches, tours, heuristic="basic", runtime_s=runtime)

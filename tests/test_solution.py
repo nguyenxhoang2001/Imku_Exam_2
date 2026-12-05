@@ -35,6 +35,16 @@ def test_tour_durations_include_setup_walking_and_picking(solution):
 def test_to_dataframe_has_one_row_per_tour(solution):
     df = solution.to_dataframe()
     assert df.height == solution.n_batches == 2
-    assert df["order_ids"].to_list() == [[500002, 500001], [500003]]
+    assert df["order_ids"].to_list() == ["500002 500001", "500003"]
+    assert df["stops"].to_list() == ["1-1 1-2", "1-1"]
     assert df["n_stops"].to_list() == [2, 1]
     assert df["weight_kg"].to_list() == pytest.approx([13.0, 2.0])
+
+
+def test_summary_of_the_whole_solution(solution):
+    summary = solution.summary()
+    assert summary["n_orders"] == 3
+    assert summary["n_tours"] == 2
+    assert summary["distance_m"] == pytest.approx(38.0)
+    assert summary["distance_per_order_m"] == pytest.approx(38.0 / 3)
+    assert summary["duration_s"] == pytest.approx(371.5)
