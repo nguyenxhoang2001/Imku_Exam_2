@@ -43,8 +43,10 @@ def test_node_coordinates_are_stored_as_attribute(warehouse):
     ],
 )
 def test_shortest_path_distances(warehouse, a, b, expected):
-    assert warehouse.dist(a, b) == pytest.approx(expected)
-    assert warehouse.dist(b, a) == pytest.approx(expected)  # undirected
+    # Translate the node labels to matrix indices, then read D
+    i, j = warehouse.index[a], warehouse.index[b]
+    assert warehouse.D[i, j] == pytest.approx(expected)
+    assert warehouse.D[j, i] == pytest.approx(expected)  # undirected
 
 
 def test_pick_nodes_are_indexed_in_aisle_position_order(warehouse):

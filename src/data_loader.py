@@ -1,13 +1,10 @@
 """Loading and cleaning of the warehouse input data (Task 2).
 
-Pipeline (see load_data):
+Structure:
     1. read the config and the four CSV tables
     2. remove order lines of out-of-stock articles and orders that become empty
     3. add the weight of every order line (quantity * unit weight)
     4. remove orders heavier than the cart payload (cannot be picked at all)
-
-Everything removed is kept in WarehouseData so it can be reported and saved
-to the output folder (save_cleaning_report).
 """
 
 from dataclasses import dataclass, fields
@@ -62,16 +59,15 @@ class WarehouseData:
 
 
 def load_config(path: Path) -> WarehouseConfig:
-    """Read warehouse_config.csv into a typed WarehouseConfig.
-
-    Polars reads the whole `value` column as float (because of 0.8), so each
-    value is converted to the type declared in the dataclass (f.type is int
-    or float).
-    """
+    """Read warehouse_config.csv into a typed WarehouseConfig."""
     df = pl.read_csv(path)
     raw = dict(zip(df["parameter"], df["value"]))
-    params = {f.name: f.type(raw[f.name]) for f in fields(WarehouseConfig)}
-    return WarehouseConfig(**params)
+    params = {
+        f.name: f.type(raw[f.name]) for f in fields(WarehouseConfig)
+    }  # Convert raw values to their WarehouseConfig field types.
+    return WarehouseConfig(
+        **params
+    )  # Unpack params as named arguments to WarehouseConfig.
 
 
 def remove_out_of_stock(
@@ -118,12 +114,13 @@ def remove_out_of_stock(
 def add_line_weights(order_lines: pl.DataFrame, articles: pl.DataFrame) -> pl.DataFrame:
     """Return order_lines with two new columns: weight_kg and line_weight_kg.
 
-    line_weight_kg = quantity * weight_kg; the box weight is
-    ignored as stated in the task.
+    line_weight_kg = quantity * weight_kg; the box weight is ignored
     """
     # Only the join key and the column we want
     id_weight = articles.select("article_id", "weight_kg")
-    new_order_lines = order_lines.join(id_weight, on="article_id", how="left")
+    new_order_lines = order_lines.join(
+        id_weight, on="article_id", how="left"
+    )  # keep row from order_lines and add matching weight from articles buy article id
     new_order_lines = new_order_lines.with_columns(
         (pl.col("quantity") * pl.col("weight_kg")).alias("line_weight_kg")
     )
@@ -134,10 +131,6 @@ def remove_overweight_orders(
     orders: pl.DataFrame, order_lines: pl.DataFrame, max_weight_kg: float
 ) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
     """Remove orders that are heavier than the cart payload (and their lines).
-
-    An order cannot be split across carts, so an order heavier than the max
-    payload can never be picked -> it is removed and reported.
-    Requires the column line_weight_kg (see add_line_weights).
 
     Returns:
         kept_orders:       orders that fit on a cart
@@ -175,7 +168,7 @@ def remove_overweight_orders(
 
 
 def load_data(data_dir: Path) -> WarehouseData:
-    """Load all input files from data_dir and clean them (no files are written)."""
+    """Load all input files from data_dir and clean them."""
     # --- Raw data -----------------------------------------------------------
     config = load_config(data_dir / "warehouse_config.csv")
     storage_locations = pl.read_csv(data_dir / "storage_locations.csv")
