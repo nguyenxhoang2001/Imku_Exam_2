@@ -11,6 +11,7 @@ on or off.
 
 from pathlib import Path
 
+# to run main -> "uv add polars" in terminal 
 import polars as pl
 
 from src.data_loader import load_data, save_cleaning_report
