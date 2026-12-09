@@ -1,7 +1,7 @@
-"""Solution of an instance: batches and their tours (Task 5).
+"""The solution of an instance: its batches and their tours (Task 5).
 
-Both heuristics (Task 4 and Task 7) return a Solution, so evaluation,
-feasibility check and visualization work the same for both.
+Both heuristics (Task 4 and Task 7) return a Solution, so the feasibility
+check, the plots and the evaluation work the same way for either of them.
 """
 
 from dataclasses import dataclass
@@ -14,38 +14,43 @@ from src.warehouse_graph import WarehouseGraph
 
 
 def tour_length(tour: np.ndarray, D: np.ndarray) -> float:
-    """Return the walking distance of a tour in metres.
+    """Computes the walking distance of a tour in metres.
 
     Args:
-        tour: tour as matrix indices, starting and ending at the depot
-        D: distance matrix
+        tour: The tour as matrix indices, starting and ending at the depot.
+        D: Distance matrix.
 
     Returns:
-        sum of the distances between consecutive stops
+        The sum of the distances between consecutive stops.
     """
     return float(D[tour[:-1], tour[1:]].sum())
 
 
 def stop_labels(tour: np.ndarray, warehouse: WarehouseGraph) -> str:
-    """Stops of a tour as "aisle-position" in walking order, e.g. "3-12 3-15 4-2".
+    """Writes the stops of a tour as "aisle-position" in walking order, e.g. "3-12 3-15 4-2".
 
     Args:
-        tour: tour as matrix indices, starting and ending at the depot
-        warehouse: warehouse graph (node labels ("pick", aisle, position))
+        tour: The tour as matrix indices, starting and ending at the depot.
+        warehouse: The warehouse graph, used to turn matrix indices into node labels.
 
     Returns:
-        the stops between the depot visits, separated by spaces
+        The stops between leaving and returning to the depot, separated by spaces.
     """
     return " ".join(f"{warehouse.nodes[i][1]}-{warehouse.nodes[i][2]}" for i in tour[1:-1])
 
 
 @dataclass
 class Solution:
-    """Batches and tours for one instance.
+    """The batches and tours found for one instance.
 
-    batches[b] holds the order positions of batch b (instance.order_ids[k]
-    is the order ID), tours[b] the tour [depot, t_1, ..., t_k, depot] of
-    batch b as matrix indices.
+    Attributes:
+        instance: The instance that was solved.
+        batches: Order positions of each batch; the ID of the order at
+            position k is instance.order_ids[k].
+        tours: The tour [depot, t_1, ..., t_k, depot] of each batch, as
+            matrix indices. tours[b] belongs to batches[b].
+        heuristic: Name of the heuristic that produced the solution.
+        runtime_s: How long the heuristic took, in seconds.
     """
 
     instance: Instance
@@ -56,31 +61,35 @@ class Solution:
 
     @property
     def n_batches(self) -> int:
-        """Number of batches (= number of tours)."""
+        """Number of batches, which is also the number of tours."""
         return len(self.batches)
 
     def tour_lengths(self) -> np.ndarray:
-        """Walking distance of every tour in metres."""
+        """Walking distance of each tour in metres."""
         return np.array([tour_length(tour, self.instance.D) for tour in self.tours])
 
     def tour_durations(self) -> np.ndarray:
-        """Duration of every tour in seconds: setup time + walking time +
-        picking time of all order lines of the batch."""
+        """Duration of each tour in seconds.
+
+        A tour takes the setup time, plus the walking time, plus the picking
+        time of every order line in the batch. Picking time counts per line,
+        even when several lines share a stop.
+        """
         config = self.instance.config
         walking_times = self.tour_lengths() / config.walking_speed_m_per_s
         pick_times = np.array([self.instance.order_pick_times[b].sum() for b in self.batches])
         return config.setup_time_per_tour_s + walking_times + pick_times
 
     def total_distance(self) -> float:
-        """Walking distance of all tours in metres."""
+        """Total walking distance of all tours in metres."""
         return float(self.tour_lengths().sum())
 
     def total_duration(self) -> float:
-        """Duration of all tours in seconds."""
+        """Total duration of all tours in seconds."""
         return float(self.tour_durations().sum())
 
     def summary(self) -> dict:
-        """Key figures of the whole solution (one row of the evaluation table)."""
+        """Key figures of the whole solution, as one row for the summary table."""
         n_orders = self.instance.n_orders
         return {
             "instance": self.instance.name,
@@ -96,7 +105,7 @@ class Solution:
         }
 
     def to_dataframe(self) -> pl.DataFrame:
-        """One row per tour with the orders and stops a picker has to walk."""
+        """Lists every tour as one row, with the orders and stops a picker has to walk."""
         instance = self.instance
         return pl.DataFrame(
             {

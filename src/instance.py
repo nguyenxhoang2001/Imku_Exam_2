@@ -1,15 +1,16 @@
-"""Instances and the instance generator (Task 3).
+"""Problem instances and the instance generator (Task 3).
 
 An Instance holds everything a solution method needs: the orders with their
-lines, weights and pick locations, the cart parameters (config) and the
-distances d(n, m) (via the shared WarehouseGraph). The generator does not
-know anything about the heuristic.
+lines, weights and pick locations, the cart parameters, and the distances
+d(n, m) through the shared WarehouseGraph. The generator knows nothing about
+the heuristics, so any solution method can use its instances.
 
-Generator parameters:
-    day        1-based index into the sorted order dates (1 = first day)
-    n_orders   the first n orders of the day by order ID (None = all)
-    slotting   "chaotic"   = storage locations from articles.csv (status quo)
-               "frequency" = frequency-based slotting (see article_locations)
+The generator takes three parameters:
+    day       which day to use, counted from 1 in date order
+    n_orders  only the first n orders of that day by order ID (None for all)
+    slotting  "chaotic" keeps the storage locations from articles.csv (the
+              status quo); "frequency" reassigns them by access frequency
+              (see article_locations)
 """
 
 from dataclasses import dataclass, field
@@ -19,22 +20,33 @@ import numpy as np
 import polars as pl
 
 from src.data_loader import WarehouseConfig, WarehouseData
-from src.warehouse_graph import DEPOT, WarehouseGraph, pick_node
+from src.warehouse_graph import WarehouseGraph, pick_node
 
-SLOTTINGS = ("chaotic", "frequency")
+VALID_SLOTTINGS = ("chaotic", "frequency")
 
 
 @dataclass
 class Instance:
-    """One problem instance. Orders are sorted by ID; per-order arrays use
-    the same order (order_ids[k] belongs to order_weights[k], ...).
+    """One problem instance: the orders of one day under one slotting.
 
-    order_lines       order_id, article_id, quantity, weight_kg [ADDED - Task 5],
-                      line_weight_kg, location_id, aisle, position,
-                      node (matrix index)
-    order_weights     total weight per order in kg
-    order_pick_times  sum over the order's lines of (fixed + per-unit time)
-    order_nodes       sorted unique matrix indices of the order's pick locations
+    The orders are sorted by ID, and all per-order arrays follow that same
+    order. The order at position k has the ID order_ids[k], the weight
+    order_weights[k], and so on.
+
+    Attributes:
+        name: Short name used in outputs, e.g. "day1_chaotic".
+        day: Date of the orders.
+        slotting: "chaotic" or "frequency".
+        warehouse: The shared warehouse graph with its distance matrix.
+        order_ids: Order IDs in ascending order.
+        order_lines: One row per order line, with order_id, article_id,
+            quantity, weight_kg, line_weight_kg, location_id, aisle,
+            position and node (the matrix index of its pick location).
+        order_weights: Total weight of each order in kg.
+        order_pick_times: Picking time of each order in seconds, summed over
+            all its lines (fixed time per line plus time per unit).
+        order_nodes: For each order, the matrix indices of its pick
+            locations, each listed once and sorted.
     """
 
     name: str
@@ -49,18 +61,22 @@ class Instance:
 
     @property
     def config(self) -> WarehouseConfig:
+        """Warehouse and cart parameters."""
         return self.warehouse.config
 
     @property
     def D(self) -> np.ndarray:
+        """Distance matrix of the warehouse."""
         return self.warehouse.D
 
     @property
     def depot_idx(self) -> int:
-        return self.warehouse.index[DEPOT]
+        """Matrix index of the depot."""
+        return self.warehouse.depot_idx
 
     @property
     def n_orders(self) -> int:
+        """Number of orders in the instance."""
         return len(self.order_ids)
 
 
@@ -73,25 +89,31 @@ class InstanceGenerator:
         self.days: list[date] = sorted(data.orders["order_date"].unique().to_list())
         self._locations_cache: dict[str, pl.DataFrame] = {}
 
-    # ------------------------------------------------------------------
-    # Storage assignment
-    # ------------------------------------------------------------------
     def article_locations(self, slotting: str) -> pl.DataFrame:
-        """Return article_id -> location_id for the given slotting strategy.
+        """Works out which storage location each article uses under a slotting.
 
-        frequency: in-stock articles sorted descending by their number of
-        order lines over ALL days (ties: ascending article ID) are assigned
-        one by one to the storage locations sorted ascending by distance to
-        the depot (ties: ascending location ID).
+        With "chaotic" the locations from articles.csv are kept. With
+        "frequency" the in-stock articles are ranked by how many order lines
+        they have over all five days, most first, with ties going to the
+        smaller article ID. The storage locations are ranked by their distance
+        to the depot, nearest first, with ties going to the smaller location
+        ID. The first article then gets the first location, the second article
+        the second, and so on. The result is cached for each slotting.
+
+        Args:
+            slotting: "chaotic" or "frequency".
+
+        Returns:
+            A DataFrame with the columns article_id and location_id.
         """
-        if slotting not in SLOTTINGS:
-            raise ValueError(f"Unknown slotting {slotting!r}, use one of {SLOTTINGS}")
+        if slotting not in VALID_SLOTTINGS:
+            raise ValueError(f"Unknown slotting {slotting!r}, use one of {VALID_SLOTTINGS}")
         if slotting in self._locations_cache:
             return self._locations_cache[slotting]
 
         articles = self.data.articles.select("article_id", "location_id")
         if slotting == "frequency":
-            # Number of order lines per article over all five days
+            # Count the order lines of each article over all five days
             line_counts = self.data.order_lines.group_by("article_id").agg(
                 pl.len().alias("n_lines")
             )
@@ -100,7 +122,7 @@ class InstanceGenerator:
                 .with_columns(pl.col("n_lines").fill_null(0))
                 .sort(["n_lines", "article_id"], descending=[True, False])
             )
-            # Distance from the depot to each location's pick location
+            # Each storage location is as far from the depot as its pick location
             depot_row = self.warehouse.D[self.warehouse.depot_idx]
             locs = self.data.storage_locations
             dist = [
@@ -110,7 +132,7 @@ class InstanceGenerator:
             ranked_locations = locs.with_columns(pl.Series("depot_dist", dist)).sort(
                 ["depot_dist", "location_id"]
             )
-            # i-th article -> i-th location
+            # The i-th article in the ranking gets the i-th location
             n = ranked_articles.height
             articles = pl.DataFrame(
                 {
@@ -121,29 +143,32 @@ class InstanceGenerator:
         self._locations_cache[slotting] = articles
         return articles
 
-    # ------------------------------------------------------------------
-    # Instance creation
-    # ------------------------------------------------------------------
     def generate(self, day: int, n_orders: int | None = None, slotting: str = "chaotic") -> Instance:
-        """Create the instance for day `day` (1-based), the first `n_orders`
-        orders by ID (None = all orders of the day) and the given slotting."""
+        """Creates the instance for one day, order count and slotting.
+
+        Args:
+            day: Which day to use, counted from 1 in date order.
+            n_orders: Use only the first n orders of the day by order ID;
+                None uses all of them.
+            slotting: "chaotic" or "frequency".
+
+        Returns:
+            The new instance.
+        """
         order_date = self.days[day - 1]
         orders = self.data.orders.filter(pl.col("order_date") == order_date).sort("order_id")
         if n_orders is not None:
             orders = orders.head(n_orders)
         order_ids = orders["order_id"].to_numpy()
 
-        # Order lines with their storage location and pick location node
+        # Look up the storage location of every order line and the matrix
+        # index of its pick location
         index = self.warehouse.index
         lines = (
             self.data.order_lines.filter(pl.col("order_id").is_in(orders["order_id"].implode()))
-            # [REPLACED - Task 5: feasibility check] old line kept as comment:
-            # .select("order_id", "article_id", "quantity", "line_weight_kg")
-            # [NEW] additionally keep weight_kg (weight per unit), so that the
-            # feasibility check can recompute weights as quantity * weight_kg
-            # without using the precomputed values of the instance.
+            # weight_kg (per unit) is kept so that the feasibility check can
+            # recompute weights as quantity * weight_kg on its own
             .select("order_id", "article_id", "quantity", "weight_kg", "line_weight_kg")
-            # [END REPLACED]
             .join(self.article_locations(slotting), on="article_id", how="left")
             .join(
                 self.data.storage_locations.select("location_id", "aisle", "position"),
@@ -155,7 +180,8 @@ class InstanceGenerator:
         nodes = [index[pick_node(a, p)] for a, p in zip(lines["aisle"], lines["position"])]
         lines = lines.with_columns(pl.Series("node", nodes, dtype=pl.Int64))
 
-        # Per-order aggregates, in the same (ascending ID) order as order_ids
+        # Sum up weight and picking time per order, and collect its pick
+        # locations, keeping the same ascending ID order as order_ids
         cfg = self.warehouse.config
         per_order = (
             lines.group_by("order_id", maintain_order=True)

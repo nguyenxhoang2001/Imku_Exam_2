@@ -1,7 +1,7 @@
 [project]
 name = "imku-exam-2"
 version = "0.1.0"
-description = "Add your description here"
+description = "Order batching and picker routing for a spare-parts warehouse (ImKu Exam 2)"
 readme = "README.md"
 authors = [
     { name = "nguyenxhoang2001", email = "nguyenxhoang2001@gmail.com" }
@@ -16,13 +16,3 @@ dependencies = [
 
 [tool.uv]
 package = false
-
-[dependency-groups]
-dev = [
-    "pytest>=9.2.0",
-]
-
-
-[tool.pytest.ini_options]
-pythonpath = ["."]
-testpaths = ["tests"]

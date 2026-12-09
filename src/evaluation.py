@@ -1,25 +1,24 @@
-"""Evaluation of the scenarios and of the two heuristics (Task 6 and Task 7).
+"""Evaluates the scenarios and compares the two heuristics (Task 6 and Task 7).
 
-[ADDED - Task 6 / Task 7] This whole file is new.
+The tables are Polars DataFrames, saved as CSV in output/evaluation/:
+    per_instance.csv          one row per instance and heuristic, with all key figures
+    scenario_summary.csv      one row per scenario (slotting and heuristic), all days together
+    slotting_comparison.csv   status quo against frequency-based slotting, day by day
+    heuristic_comparison.csv  basic against extended heuristic, instance by instance
 
-Tables (Polars DataFrames, saved as CSV in output/evaluation/):
-    per_instance.csv          one row per instance and heuristic with all key figures
-    scenario_summary.csv      one row per scenario (slotting x heuristic), all days together
-    slotting_comparison.csv   per day: status quo vs. frequency-based slotting
-    heuristic_comparison.csv  per instance: basic vs. extended heuristic (Task 7)
-
-Figures (Matplotlib, saved as PNG in output/evaluation/):
-    fig1_distance_per_order_and_duration.png   walking distance per order and
-                                               total duration over all days per scenario
-    fig2_tour_length_distribution.png          boxplot of the tour lengths per scenario
-    fig3_heuristic_comparison.png              improvement and runtime, basic vs. extended
+The figures are made with Matplotlib and saved as PNG in the same folder:
+    fig1_distance_per_order_and_duration.png   walking distance per order and total
+                                               duration over all days, per scenario
+    fig2_tour_length_distribution.png          boxplots of the tour lengths per scenario
+    fig3_heuristic_comparison.png              improvement and runtime of the extended
+                                               heuristic compared with the basic one
 """
 
 from pathlib import Path
 
 import matplotlib
 
-matplotlib.use("Agg")  # only write files, no window
+matplotlib.use("Agg")  # write files only, never open a window
 
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
@@ -27,28 +26,26 @@ import polars as pl  # noqa: E402
 
 from src.solution import Solution  # noqa: E402
 
-# Fixed colors per heuristic (same in every figure)
+# Each heuristic keeps the same color in every figure
 HEURISTIC_COLORS = {"basic": "#257de0", "extended": "#f47230"}
 SLOTTING_NAMES = {"chaotic": "Status quo (chaotic)", "frequency": "Frequency-based"}
 TEXT_COLOR = "#191919"
 GRID_COLOR = "#e6e6e6"
 
 
-# ---------------------------------------------------------------------------
 # Tables
-# ---------------------------------------------------------------------------
+
 def tours_table(solutions: list[Solution]) -> pl.DataFrame:
-    """All tours of all solutions in one DataFrame (one row per tour)."""
+    """Puts all tours of all solutions into one DataFrame, one row per tour."""
     return pl.concat([solution.to_dataframe() for solution in solutions])
 
 
-def per_instance_table(solutions: list[Solution]) -> pl.DataFrame:
-    """One row per instance and heuristic: Solution.summary() plus tour statistics."""
+def per_instance_table(solutions: list[Solution], tours: pl.DataFrame) -> pl.DataFrame:
+    """Builds one row per instance and heuristic: Solution.summary() plus tour statistics."""
     config = solutions[0].instance.config
     summary = pl.DataFrame([solution.summary() for solution in solutions])
     tour_stats = (
-        tours_table(solutions)
-        .group_by("instance", "heuristic")
+        tours.group_by("instance", "heuristic")
         .agg(
             pl.col("length_m").mean().alias("mean_tour_length_m"),
             pl.col("length_m").max().alias("max_tour_length_m"),
@@ -56,7 +53,7 @@ def per_instance_table(solutions: list[Solution]) -> pl.DataFrame:
             (pl.col("duration_s").max() / 60).alias("max_tour_duration_min"),
             pl.col("n_orders").mean().alias("mean_orders_per_tour"),
             pl.col("n_stops").mean().alias("mean_stops_per_tour"),
-            # payload utilization = weight of the batch / maximum payload
+            # Payload utilization is the batch weight as a share of the maximum payload
             (pl.col("weight_kg") / config.cart_max_weight_kg * 100)
             .mean()
             .alias("mean_payload_utilization_pct"),
@@ -69,21 +66,21 @@ def per_instance_table(solutions: list[Solution]) -> pl.DataFrame:
     )
 
 
-def scenario_table(solutions: list[Solution], per_instance: pl.DataFrame) -> pl.DataFrame:
-    """One row per scenario (slotting x heuristic), all days added up."""
+def scenario_table(tours: pl.DataFrame, per_instance: pl.DataFrame) -> pl.DataFrame:
+    """Builds one row per scenario (slotting and heuristic), with all days added up."""
     totals = per_instance.group_by("slotting", "heuristic").agg(
         pl.len().alias("n_days"),
         pl.col("n_orders").sum(),
         pl.col("n_tours").sum(),
         (pl.col("distance_m").sum() / 1000).alias("distance_km"),
-        # distance per order over ALL days = total distance / total orders
+        # Distance per order over all days: total distance divided by total orders,
+        # which is not the same as the mean of the daily values
         (pl.col("distance_m").sum() / pl.col("n_orders").sum()).alias("distance_per_order_m"),
         pl.col("duration_h").sum().alias("total_duration_h"),
         pl.col("runtime_s").sum().alias("total_runtime_s"),
     )
     tour_stats = (
-        tours_table(solutions)
-        .group_by("slotting", "heuristic")
+        tours.group_by("slotting", "heuristic")
         .agg(
             pl.col("length_m").mean().alias("mean_tour_length_m"),
             pl.col("length_m").median().alias("median_tour_length_m"),
@@ -97,9 +94,10 @@ def scenario_table(solutions: list[Solution], per_instance: pl.DataFrame) -> pl.
 
 
 def slotting_comparison_table(per_instance: pl.DataFrame) -> pl.DataFrame | None:
-    """Per day and heuristic: status quo vs. frequency-based slotting.
+    """Compares status quo and frequency-based slotting for each day and heuristic.
 
-    Returns None if not both slottings were solved.
+    Returns:
+        The comparison table, or None if the run did not solve both slottings.
     """
     if set(per_instance["slotting"]) != {"chaotic", "frequency"}:
         return None
@@ -129,8 +127,13 @@ def slotting_comparison_table(per_instance: pl.DataFrame) -> pl.DataFrame | None
 
 
 def heuristic_comparison_table(per_instance: pl.DataFrame) -> pl.DataFrame | None:
-    """Per instance: basic vs. extended heuristic regarding walking distance and
-    computation time (Task 7). Returns None if not both heuristics were run."""
+    """Compares the basic and extended heuristic on each instance (Task 7).
+
+    The comparison covers walking distance and computation time.
+
+    Returns:
+        The comparison table, or None if the run did not use both heuristics.
+    """
     if set(per_instance["heuristic"]) != {"basic", "extended"}:
         return None
     keys = ["instance", "date", "slotting"]
@@ -156,18 +159,17 @@ def heuristic_comparison_table(per_instance: pl.DataFrame) -> pl.DataFrame | Non
     )
 
 
-# ---------------------------------------------------------------------------
 # Figures
-# ---------------------------------------------------------------------------
+
 def _style(ax: plt.Axes) -> None:
-    """Quiet axes: no top/right frame, light horizontal grid behind the data."""
+    """Gives the axes a quiet look: no top or right frame, light grid lines behind the data."""
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="y", color=GRID_COLOR, linewidth=0.8)
     ax.set_axisbelow(True)
 
 
 def _grouped_bars(ax: plt.Axes, table: pl.DataFrame, column: str, fmt: str) -> None:
-    """Bars: x = slotting, one bar per heuristic, value written above each bar."""
+    """Draws a group of bars per slotting, one bar per heuristic, each labelled with its value."""
     slottings = [s for s in SLOTTING_NAMES if s in set(table["slotting"])]
     heuristics = [h for h in HEURISTIC_COLORS if h in set(table["heuristic"])]
     width = 0.8 / len(heuristics)
@@ -182,7 +184,7 @@ def _grouped_bars(ax: plt.Axes, table: pl.DataFrame, column: str, fmt: str) -> N
         bars = ax.bar(
             x + (k - (len(heuristics) - 1) / 2) * width,
             values,
-            width=width * 0.92,  # small gap between neighbouring bars
+            width=width * 0.92,  # leaves a small gap between neighbouring bars
             color=HEURISTIC_COLORS[heuristic],
             label=f"{heuristic} heuristic",
         )
@@ -193,7 +195,7 @@ def _grouped_bars(ax: plt.Axes, table: pl.DataFrame, column: str, fmt: str) -> N
 
 
 def plot_distance_and_duration(scenario: pl.DataFrame, path: Path) -> Path:
-    """Figure 1: walking distance per order and total duration over all days per scenario."""
+    """Draws figure 1: walking distance per order and total duration over all days, per scenario."""
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
     _grouped_bars(axes[0], scenario, "distance_per_order_m", "{:.1f} m")
     axes[0].set_ylabel("Walking distance per order [m]")
@@ -209,7 +211,7 @@ def plot_distance_and_duration(scenario: pl.DataFrame, path: Path) -> Path:
 
 
 def plot_tour_length_distribution(tours: pl.DataFrame, path: Path) -> Path:
-    """Figure 2: distribution of the tour lengths per scenario as boxplots."""
+    """Draws figure 2: how the tour lengths are spread in each scenario, as boxplots."""
     slottings = [s for s in SLOTTING_NAMES if s in set(tours["slotting"])]
     heuristics = [h for h in HEURISTIC_COLORS if h in set(tours["heuristic"])]
     data, labels, colors = [], [], []
@@ -239,8 +241,11 @@ def plot_tour_length_distribution(tours: pl.DataFrame, path: Path) -> Path:
 
 
 def plot_heuristic_comparison(comparison: pl.DataFrame, path: Path) -> Path:
-    """Figure 3: basic vs. extended heuristic per instance - left the shorter
-    walking distance in %, right the computation time (log scale)."""
+    """Draws figure 3: the extended heuristic compared with the basic one on each instance.
+
+    The left panel shows how much shorter the walking distance becomes, in
+    percent. The right panel shows the computation time on a log scale.
+    """
     names = [f"Day {d.day:02d}.{d.month:02d}\n{s}" for d, s in
              zip(comparison["date"], comparison["slotting"])]
     x = np.arange(len(names))
@@ -272,21 +277,25 @@ def plot_heuristic_comparison(comparison: pl.DataFrame, path: Path) -> Path:
     return path
 
 
-# ---------------------------------------------------------------------------
-# Everything together (called from main.py)
-# ---------------------------------------------------------------------------
+# Everything together, called from main.py
+
 def evaluate(solutions: list[Solution], output_dir: Path) -> dict[str, pl.DataFrame]:
-    """Build all tables and figures, save them to output_dir and print the
+    """Builds all tables and figures, saves them to output_dir and prints the
     most important tables to the console.
 
+    Args:
+        solutions: All solutions of the run.
+        output_dir: Folder for the CSV files and figures.
+
     Returns:
-        the tables by name (e.g. "scenario_summary")
+        The tables by name, e.g. "scenario_summary".
     """
     output_dir.mkdir(parents=True, exist_ok=True)
-    per_instance = per_instance_table(solutions)
+    tours = tours_table(solutions)  # built once and shared by tables and figures
+    per_instance = per_instance_table(solutions, tours)
     tables = {
         "per_instance": per_instance,
-        "scenario_summary": scenario_table(solutions, per_instance),
+        "scenario_summary": scenario_table(tours, per_instance),
     }
     slotting = slotting_comparison_table(per_instance)
     if slotting is not None:
@@ -301,14 +310,12 @@ def evaluate(solutions: list[Solution], output_dir: Path) -> dict[str, pl.DataFr
     plot_distance_and_duration(
         tables["scenario_summary"], output_dir / "fig1_distance_per_order_and_duration.png"
     )
-    plot_tour_length_distribution(
-        tours_table(solutions), output_dir / "fig2_tour_length_distribution.png"
-    )
+    plot_tour_length_distribution(tours, output_dir / "fig2_tour_length_distribution.png")
     if heuristics is not None:
         plot_heuristic_comparison(heuristics, output_dir / "fig3_heuristic_comparison.png")
 
-    # Console output: the tables that answer the questions of Task 3 and Task 7
-    # (only the most important columns; the CSV files contain all columns)
+    # Print the tables that answer the questions of Task 3 and Task 7. Only the
+    # most important columns are shown here; the CSV files contain all of them.
     console_columns = {
         "scenario_summary": ["slotting", "heuristic", "n_tours", "distance_km",
                              "distance_per_order_m", "total_duration_h",

@@ -1,27 +1,26 @@
-"""Visualization of the warehouse graph and of tours (Task 5, used in Task 6).
+"""Plots the warehouse graph and tours (Task 5, also used in Task 6).
 
-[ADDED - Task 5 / Task 6] This whole file is new.
+The warehouse graph is drawn with NetworkX at the coordinates stored in each
+node's "pos" attribute. A tour is not drawn as straight lines between its
+stops, because pickers can't walk through shelves. Instead, the shortest path
+in the graph between each pair of consecutive stops is expanded with
+nx.shortest_path, and the edges of that path are drawn. The plot therefore
+shows the route a picker actually walks through the aisles.
 
-The warehouse graph is drawn with NetworkX at the node coordinates stored in
-the node attribute "pos". A tour is NOT drawn as straight lines between its
-stops, but as the actual walking path through the aisles: between two
-consecutive stops the shortest path in the graph is expanded
-(nx.shortest_path), and the edges of that path are drawn.
-
-Figures (all saved as PNG, never shown on screen):
+All figures are saved as PNG and never shown on screen:
     plot_two_opt_comparison   one tour before and after 2-opt
     plot_solution_tours       all tours of a small instance (e.g. 30 orders)
-    plot_slotting_comparison  tours of a small instance, status quo vs.
-                              frequency-based slotting side by side
+    plot_slotting_comparison  the tours of a small instance under the status
+                              quo and under frequency-based slotting, side by side
 """
 
 from pathlib import Path
 
 import matplotlib
 
-matplotlib.use("Agg")  # only write files, no window (works without a display)
+matplotlib.use("Agg")  # write files only, so it also works without a display
 
-import matplotlib.pyplot as plt  # noqa: E402  (must come after matplotlib.use)
+import matplotlib.pyplot as plt  # noqa: E402  (has to come after matplotlib.use)
 import networkx as nx  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
@@ -31,7 +30,7 @@ from src.instance import Instance  # noqa: E402
 from src.solution import Solution, tour_length  # noqa: E402
 from src.warehouse_graph import DEPOT, WarehouseGraph  # noqa: E402
 
-# Distinct colors for the tours (fixed order, color-blind checked palette)
+# Tour colors in a fixed order, from a palette checked for color blindness
 TOUR_COLORS = [
     "#257de0",  # blue
     "#f47230",  # orange
@@ -42,17 +41,17 @@ TOUR_COLORS = [
     "#6a4ce2",  # violet
     "#ec4647",  # red
 ]
-GRAPH_COLOR = "#cfcfcf"  # walking paths of the warehouse (background)
+GRAPH_COLOR = "#cfcfcf"  # the warehouse's walking paths, drawn in the background
 TEXT_COLOR = "#191919"
-# More tours than colors cannot be told apart -> such instances are not plotted
+# With more tours than colors, the tours could not be told apart, so such
+# instances are not plotted
 MAX_TOURS_TO_PLOT = len(TOUR_COLORS)
 
 
-# ---------------------------------------------------------------------------
 # Building blocks
-# ---------------------------------------------------------------------------
+
 def draw_warehouse(ax: plt.Axes, warehouse: WarehouseGraph) -> None:
-    """Draw the warehouse graph: walking paths in light grey, depot as black square."""
+    """Draws the warehouse: walking paths in light grey, the depot as a black square."""
     graph = warehouse.graph
     pos = nx.get_node_attributes(graph, "pos")
     nx.draw_networkx_edges(graph, pos, ax=ax, edge_color=GRAPH_COLOR, width=0.8)
@@ -63,7 +62,7 @@ def draw_warehouse(ax: plt.Axes, warehouse: WarehouseGraph) -> None:
     nx.draw_networkx_nodes(
         graph, pos, nodelist=[DEPOT], ax=ax, node_shape="s", node_size=90, node_color=TEXT_COLOR
     )
-    # aisle numbers above the back cross aisle, "Depot" below the depot
+    # Aisle numbers go above the back cross aisle, and "Depot" below the depot
     config = warehouse.config
     y_top = max(y for _, y in pos.values())
     for a in range(1, config.num_aisles + 1):
@@ -76,23 +75,23 @@ def draw_warehouse(ax: plt.Axes, warehouse: WarehouseGraph) -> None:
 
 
 def walking_path(tour: np.ndarray, warehouse: WarehouseGraph) -> list:
-    """Expand a tour into the node labels the picker actually walks along.
+    """Expands a tour into every node the picker actually walks past.
 
-    Between every two consecutive stops the shortest path in the graph is
-    inserted, e.g. depot -> front cross point -> positions of the aisle -> stop.
+    Between each pair of consecutive stops, the shortest path in the graph is
+    filled in, e.g. depot → front cross aisle → the aisle's positions → stop.
 
     Args:
-        tour: tour [depot, t_1, ..., t_k, depot] as matrix indices
-        warehouse: warehouse graph
+        tour: The tour [depot, t_1, ..., t_k, depot] as matrix indices.
+        warehouse: The warehouse graph.
 
     Returns:
-        list of node labels from the depot back to the depot
+        The node labels in walking order, from the depot back to the depot.
     """
     labels = [warehouse.nodes[i] for i in tour]
     path = [labels[0]]
     for u, v in zip(labels[:-1], labels[1:]):
         segment = nx.shortest_path(warehouse.graph, u, v, weight="weight")
-        path.extend(segment[1:])  # first node of the segment is already in path
+        path.extend(segment[1:])  # the segment's first node is already in the path
     return path
 
 
@@ -104,16 +103,17 @@ def draw_tour(
     offset: float = 0.0,
     number_stops: bool = False,
 ) -> None:
-    """Draw the walking path of one tour and mark its stops.
+    """Draws the walking path of one tour and marks its stops.
 
     Args:
-        ax: matplotlib axes
-        tour: tour as matrix indices
-        warehouse: warehouse graph
-        color: color of this tour
-        offset: shift in metres (x and y), so that tours walking along the
-            same aisle do not hide each other completely
-        number_stops: write the visiting order 1, 2, ... next to the stops
+        ax: The Matplotlib axes to draw on.
+        tour: The tour as matrix indices.
+        warehouse: The warehouse graph.
+        color: Color of this tour.
+        offset: Shift in metres along x and y, so that tours using the same
+            aisle don't hide each other completely.
+        number_stops: If True, the visiting order 1, 2, ... is written next
+            to the stops.
     """
     graph = warehouse.graph
     node_pos = nx.get_node_attributes(graph, "pos")
@@ -139,10 +139,14 @@ def draw_tour(
 
 
 def draw_solution(ax: plt.Axes, solution: Solution) -> list[Line2D]:
-    """Draw the warehouse and all tours of a solution in distinct colors.
+    """Draws the warehouse and every tour of a solution, each in its own color.
+
+    Args:
+        ax: The Matplotlib axes to draw on.
+        solution: The solution whose tours are drawn.
 
     Returns:
-        legend handles (one per tour)
+        One legend handle per tour.
     """
     instance = solution.instance
     warehouse = instance.warehouse
@@ -152,7 +156,7 @@ def draw_solution(ax: plt.Axes, solution: Solution) -> list[Line2D]:
     handles = []
     for b, (batch, tour) in enumerate(zip(solution.batches, solution.tours)):
         color = TOUR_COLORS[b]
-        # spread the tours symmetrically around the aisle centre (max +-0.6 m)
+        # Spread the tours evenly around the aisle centre, at most 0.6 m to each side
         offset = 0.0 if n_tours == 1 else -0.6 + 1.2 * b / (n_tours - 1)
         draw_tour(ax, tour, warehouse, color, offset=offset)
         label = f"Tour {b + 1}: {len(batch)} orders, {len(tour) - 2} stops, {lengths[b]:.0f} m"
@@ -161,7 +165,7 @@ def draw_solution(ax: plt.Axes, solution: Solution) -> list[Line2D]:
 
 
 def _check_plot_size(solution: Solution) -> None:
-    """Refuse instances with too many tours (they cannot be read in one plot)."""
+    """Refuses solutions with more tours than one plot can show readably."""
     if solution.n_batches > MAX_TOURS_TO_PLOT:
         raise ValueError(
             f"{solution.instance.name}: {solution.n_batches} tours are too many to plot "
@@ -170,32 +174,37 @@ def _check_plot_size(solution: Solution) -> None:
 
 
 def _legend_below(ax: plt.Axes, handles: list, ncol: int = 2) -> None:
+    """Puts the legend below the plot, with an entry for the depot first."""
     depot = Line2D([0], [0], marker="s", color="none", markerfacecolor=TEXT_COLOR,
                    markersize=8, label="Depot")
     ax.legend(handles=[depot, *handles], loc="upper center", bbox_to_anchor=(0.5, 0.0),
               ncol=ncol, frameon=False, fontsize=8)
 
 
-# ---------------------------------------------------------------------------
 # Figures
-# ---------------------------------------------------------------------------
+
 def select_tour_for_two_opt(instance: Instance) -> tuple[np.ndarray, np.ndarray]:
-    """Return (nearest-neighbour tour, tour after 2-opt) of the batch of the
-    instance where 2-opt shortens the tour most (that makes the effect visible).
+    """Picks the tour that 2-opt improves the most, so the effect is easy to see.
+
+    Args:
+        instance: The instance whose batches are considered.
+
+    Returns:
+        The nearest-neighbour tour of that batch and the same tour after 2-opt.
     """
     nn_tours = construct_tours(instance, construct_batches(instance))
     improved = [two_opt(tour, instance.D) for tour in nn_tours]
     gains = [
         tour_length(a, instance.D) - tour_length(b, instance.D) for a, b in zip(nn_tours, improved)
     ]
-    best = int(np.argmax(gains))  # first batch on ties
+    best = int(np.argmax(gains))  # on ties the first batch wins
     return nn_tours[best], improved[best]
 
 
 def plot_two_opt_comparison(
     instance: Instance, nn_tour: np.ndarray, improved_tour: np.ndarray, path: Path
 ) -> Path:
-    """Figure: one tour before (nearest neighbour) and after 2-opt, side by side."""
+    """Plots one tour before (nearest neighbour) and after 2-opt, side by side."""
     warehouse = instance.warehouse
     fig, axes = plt.subplots(1, 2, figsize=(16, 6.5))
     for ax, tour, title in (
@@ -217,7 +226,7 @@ def plot_two_opt_comparison(
 
 
 def plot_solution_tours(solution: Solution, path: Path) -> Path:
-    """Figure: all tours of a small instance (e.g. 30 orders) in one plot."""
+    """Plots all tours of a small instance (e.g. 30 orders) in one figure."""
     _check_plot_size(solution)
     fig, ax = plt.subplots(figsize=(11, 8))
     handles = draw_solution(ax, solution)
@@ -234,8 +243,11 @@ def plot_solution_tours(solution: Solution, path: Path) -> Path:
 
 
 def plot_slotting_comparison(solutions: list[Solution], path: Path) -> Path:
-    """Figure: tours of the same small instance under different slottings
-    (status quo vs. frequency-based) side by side (Task 6)."""
+    """Plots the tours of the same small instance under different slottings, side by side (Task 6).
+
+    This shows how frequency-based slotting changes the tours compared with
+    the status quo.
+    """
     for solution in solutions:
         _check_plot_size(solution)
     fig, axes = plt.subplots(1, len(solutions), figsize=(9 * len(solutions), 6.5))
@@ -250,7 +262,7 @@ def plot_slotting_comparison(solutions: list[Solution], path: Path) -> Path:
         )
     fig.suptitle(f"Same orders, different slotting ({solutions[0].heuristic} heuristic)",
                  fontsize=12)
-    fig.tight_layout(rect=(0, 0, 1, 0.95))  # leave room for the suptitle
+    fig.tight_layout(rect=(0, 0, 1, 0.95))  # leaves room for the overall title
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)

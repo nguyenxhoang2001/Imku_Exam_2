@@ -1,9 +1,13 @@
-"""Picking heuristic of Algorithm 1 (Task 4).
+"""The picking heuristic of Algorithm 1 (Task 4).
 
-Orders are referred to by their position k in the instance
-(instance.order_ids[k] is the order ID), pick locations by their index in
-the distance matrix D.
+It runs in three phases: orders are grouped into batches, each batch gets a
+nearest-neighbour tour, and 2-opt then shortens every tour.
+
+Throughout this module, an order is referred to by its position k in the
+instance (its ID is instance.order_ids[k]), and a pick location by its index
+in the distance matrix D.
 """
+
 import time
 
 import numpy as np
@@ -11,52 +15,78 @@ import numpy as np
 from src.instance import Instance
 from src.solution import Solution
 
-# Tolerance for "delta < 0", so that rounding noise is not seen as an improvement
+# Tolerance for "delta < 0", so that rounding noise never counts as an improvement
 EPSILON = 1e-9
 
-def construct_batches(instance: Instance) -> list[np.ndarray]:
-    """Group all orders of the instance into batches (Algorithm 1, lines 1-8).
+
+def flatten_order_nodes(instance: Instance) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Lays out the pick locations of all orders in one flat array.
+
+    Along with it comes the order each entry belongs to. With these two
+    arrays, a value per pick location can be summed per order in a single
+    call, np.bincount(owner, weights=...), instead of a loop over all orders.
 
     Args:
-        instance: the instance whose orders are batched
+        instance: The instance whose orders are laid out.
 
     Returns:
-        list of batches, each an array of order positions in the order in
-        which they were added
+        A tuple (n_nodes, owner, all_nodes): the number of pick locations of
+        each order, the order position of each entry in all_nodes, and the
+        pick locations of all orders one after another.
+    """
+    n_nodes = np.array([len(nodes) for nodes in instance.order_nodes])
+    owner = np.repeat(np.arange(instance.n_orders), n_nodes)
+    all_nodes = np.concatenate(instance.order_nodes)
+    return n_nodes, owner, all_nodes
+
+
+def construct_batches(instance: Instance) -> list[np.ndarray]:
+    """Groups all orders of the instance into batches (Algorithm 1, lines 1-8).
+
+    Each batch starts with the unassigned order whose farthest pick location
+    is farthest from the depot. It is then filled with the order that is
+    closest to the batch on average, as long as one still fits on the cart.
+
+    Args:
+        instance: The instance whose orders are batched.
+
+    Returns:
+        The batches, each an array of order positions in the order in which
+        they were added.
     """
     D = instance.D
     weights = instance.order_weights
     max_orders = instance.config.cart_bins
     max_weight = instance.config.cart_max_weight_kg
 
-    # Computed once: all pick locations as one flat array and the order each
-    # entry belongs to. This turns the score of all orders into one bincount.
-    n_nodes = np.array([len(nodes) for nodes in instance.order_nodes])
-    owner = np.repeat(np.arange(instance.n_orders), n_nodes)
-    all_nodes = np.concatenate(instance.order_nodes)
-    # distance from the depot to the farthest pick location of each order
+    # Prepared once, so that scoring all orders later takes a single bincount
+    n_nodes, owner, all_nodes = flatten_order_nodes(instance)
+    # How far each order's farthest pick location is from the depot
     depot_dist = D[instance.depot_idx]
     farthest = np.array([depot_dist[nodes].max() for nodes in instance.order_nodes])
 
     unassigned = np.ones(instance.n_orders, dtype=bool)
     batches = []
     while unassigned.any():
-        # Start order: farthest pick location (argmax -> smallest ID on ties)
+        # Start with the order that reaches farthest from the depot. argmax returns
+        # the first maximum, so ties go to the smallest order ID.
         start = int(np.where(unassigned, farthest, -np.inf).argmax())
         batch = [start]
         unassigned[start] = False
         load = weights[start]
-        # distance from every node to the nearest pick location of the batch
+        # For every node, the distance to the nearest pick location in the batch.
+        # Adding an order can only lower these values, so they are updated
+        # with np.minimum instead of being recomputed.
         dist_to_batch = D[:, instance.order_nodes[start]].min(axis=1)
 
         while len(batch) < max_orders:
             fits = unassigned & (load + weights <= max_weight)
             if not fits.any():
                 break
-            # mean distance of each order's pick locations to the batch
+            # Score of each order: the mean distance of its pick locations to the batch
             sums = np.bincount(owner, weights=dist_to_batch[all_nodes])
             score = sums / n_nodes
-            best = int(np.where(fits, score, np.inf).argmin())  # smallest ID on ties
+            best = int(np.where(fits, score, np.inf).argmin())  # ties go to the smallest ID
             batch.append(best)
             unassigned[best] = False
             load += weights[best]
@@ -67,36 +97,37 @@ def construct_batches(instance: Instance) -> list[np.ndarray]:
 
 
 def batch_nodes(instance: Instance, batch: np.ndarray | list[int]) -> np.ndarray:
-    """Return the pick locations N_b of all orders in the batch.
+    """Collects the pick locations N_b of all orders in the batch.
 
-    Each location appears only once, even if several orders share it, and
-    the locations are sorted by matrix index, i.e. by aisle and position.
+    A location shared by several orders appears only once. The locations are
+    sorted by matrix index, which is the same as sorting by aisle and position.
 
     Args:
-        instance: the instance the batch belongs to
-        batch: order positions of the batch
+        instance: The instance the batch belongs to.
+        batch: Order positions of the batch.
 
     Returns:
-        sorted unique matrix indices of the batch's pick locations
+        The matrix indices of the batch's pick locations, unique and sorted.
     """
     return np.unique(np.concatenate([instance.order_nodes[k] for k in batch]))
 
 
 def nearest_neighbor_tour(nodes: np.ndarray, D: np.ndarray, depot: int) -> np.ndarray:
-    """Build a tour over the given pick locations with nearest neighbour
+    """Builds a tour over the given pick locations with nearest neighbour
     (Algorithm 1, line 10).
 
-    Starting at the depot, the closest unvisited location is visited next.
-    nodes must be sorted by aisle and position (see batch_nodes), so that
-    argmin picks the location that comes first on ties.
+    Starting at the depot, the picker always walks to the closest location
+    not yet visited. The nodes have to be sorted by aisle and position (as
+    batch_nodes returns them), because argmin then picks the location that
+    comes first whenever two are equally close.
 
     Args:
-        nodes: pick locations to visit (matrix indices)
-        D: distance matrix
-        depot: matrix index of the depot
+        nodes: Matrix indices of the pick locations to visit.
+        D: Distance matrix.
+        depot: Matrix index of the depot.
 
     Returns:
-        tour [depot, t_1, ..., t_k, depot] as matrix indices
+        The tour [depot, t_1, ..., t_k, depot] as matrix indices.
     """
     tour = [depot]
     unvisited = np.ones(len(nodes), dtype=bool)
@@ -114,34 +145,37 @@ def nearest_neighbor_tour(nodes: np.ndarray, D: np.ndarray, depot: int) -> np.nd
 def construct_tours(
     instance: Instance, batches: list[np.ndarray] | list[list[int]]
 ) -> list[np.ndarray]:
-    """Build a nearest-neighbour tour for every batch (Algorithm 1, lines 9-10).
+    """Builds a nearest-neighbour tour for every batch (Algorithm 1, lines 9-10).
 
     Args:
-        instance: the instance the batches belong to
-        batches: order positions per batch
+        instance: The instance the batches belong to.
+        batches: Order positions of each batch.
 
     Returns:
-        one tour [depot, t_1, ..., t_k, depot] per batch
+        One tour [depot, t_1, ..., t_k, depot] per batch.
     """
     return [
         nearest_neighbor_tour(batch_nodes(instance, batch), instance.D, instance.depot_idx)
         for batch in batches
     ]
 
-def best_two_opt_move(tour: np.ndarray, D: np.ndarray) -> tuple[int, int, float]:
-    """Find the 2-opt move with the smallest length change delta(i, j).
 
-    Reversing t_i, ..., t_j only changes the two transitions at the ends of
-    the segment, so for all pairs 1 <= i < j <= k at once:
+def best_two_opt_move(tour: np.ndarray, D: np.ndarray) -> tuple[int, int, float]:
+    """Finds the 2-opt move that shortens the tour the most.
+
+    Reversing the segment t_i, ..., t_j changes only the two edges at its
+    ends, so the change in length can be computed for all pairs
+    1 <= i < j <= k at once:
         delta(i, j) = d(t_i-1, t_j) + d(t_i, t_j+1) - d(t_i-1, t_i) - d(t_j, t_j+1)
 
     Args:
-        tour: tour [depot, t_1, ..., t_k, depot] as matrix indices
-        D: distance matrix
+        tour: The tour [depot, t_1, ..., t_k, depot] as matrix indices.
+        D: Distance matrix.
 
     Returns:
-        (i, j, delta) of the best move; on ties the smallest i, then the
-        smallest j. delta = 0.0 if the tour has fewer than two stops.
+        The best move as (i, j, delta). On ties the smallest i wins, then the
+        smallest j. A tour with fewer than two stops has no move, and then
+        delta is 0.0.
     """
     k = len(tour) - 2
     if k < 2:
@@ -149,49 +183,49 @@ def best_two_opt_move(tour: np.ndarray, D: np.ndarray) -> tuple[int, int, float]
     before = tour[:-2]  # t_i-1 for i = 1, ..., k
     stops = tour[1:-1]  # t_i
     after = tour[2:]  # t_j+1 for j = 1, ..., k
-    # row = i, column = j
+    # Row i, column j holds delta(i, j)
     delta = (
         D[before[:, None], stops[None, :]]
         + D[stops[:, None], after[None, :]]
         - D[before, stops][:, None]
         - D[stops, after][None, :]
     )
-    # only pairs with i < j (upper triangle without diagonal) are valid moves
+    # Only pairs with i < j are real moves, i.e. the upper triangle without the diagonal
     delta[np.tril_indices(k)] = np.inf
-    # argmin searches row by row: smallest i first, then smallest j
+    # argmin scans row by row, so on ties the smallest i wins, then the smallest j
     row, col = np.unravel_index(delta.argmin(), delta.shape)
     return int(row) + 1, int(col) + 1, float(delta[row, col])
 
 
 def two_opt(tour: np.ndarray, D: np.ndarray) -> np.ndarray:
-    """Improve a tour with 2-opt (Algorithm 1, lines 12-15).
+    """Improves a tour with 2-opt (Algorithm 1, lines 12-15).
 
-    In every iteration the move with the largest shortening is applied,
-    until no move shortens the tour any more.
+    Each iteration applies the move that shortens the tour the most, and the
+    loop stops once no move makes it shorter.
 
     Args:
-        tour: tour [depot, t_1, ..., t_k, depot] as matrix indices
-        D: distance matrix
+        tour: The tour [depot, t_1, ..., t_k, depot] as matrix indices.
+        D: Distance matrix.
 
     Returns:
-        the improved tour (the input tour is not changed)
+        The improved tour. The tour passed in is left unchanged.
     """
     tour = tour.copy()
     i, j, delta = best_two_opt_move(tour, D)
     while delta < -EPSILON:
-        tour[i : j + 1] = tour[i : j + 1][::-1]  # reverse t_i, ..., t_j
+        tour[i : j + 1] = tour[i : j + 1][::-1]  # reverse the segment t_i, ..., t_j
         i, j, delta = best_two_opt_move(tour, D)
     return tour
 
 
 def picking_heuristic(instance: Instance) -> Solution:
-    """Solve an instance with Algorithm 1: batching, nearest neighbour, 2-opt.
+    """Solves an instance with Algorithm 1: batching, nearest neighbour, then 2-opt.
 
     Args:
-        instance: the instance to solve
+        instance: The instance to solve.
 
     Returns:
-        the solution with the batches and their improved tours
+        A solution with the batches, their improved tours and the runtime.
     """
     start_time = time.perf_counter()
     batches = construct_batches(instance)

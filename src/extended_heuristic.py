@@ -1,50 +1,60 @@
 """Extended picking heuristic (Task 7).
 
-The construction phase is the same as in Algorithm 1 (batches and
-nearest-neighbour tours). The improvement phase is replaced by a randomized
-local search: in every iteration a random number decides whether
-    - the relocate operator moves a random order to another batch (and, if
-      that cart is full, moves one of its orders back), or
-    - 2-opt improves a random tour that changed since its last 2-opt.
-Only moves that shorten the total walking distance are applied, so every
-solution stays feasible. The phase ends after max_no_improvement iterations
-in a row without improvement.
+The heuristic builds its batches and nearest-neighbour tours exactly as
+Algorithm 1 does. The difference is in the improvement phase, which becomes a
+randomized local search. In every iteration a random number decides between
+two steps:
+    - the relocate operator moves a random order to another batch. If that
+      cart is already full, one of its orders is moved back in exchange.
+    - 2-opt improves a random tour that has changed since its last 2-opt.
+Moves that would break the cart limits are never considered, and a move is
+only applied if it shortens the total walking distance. The phase ends after
+max_no_improvement iterations in a row without any improvement.
 """
 
 import time
 
 import numpy as np
 
-from src.heuristic import EPSILON, batch_nodes, construct_batches, construct_tours, two_opt
+from src.heuristic import (
+    EPSILON,
+    batch_nodes,
+    construct_batches,
+    construct_tours,
+    flatten_order_nodes,
+    two_opt,
+)
 from src.instance import Instance
 from src.solution import Solution, tour_length
 
 
 def remove_stops(tour: np.ndarray, nodes: np.ndarray) -> np.ndarray:
-    """Return the tour without the given stops; the other stops keep their order.
+    """Takes the given stops out of a tour; the remaining stops keep their order.
 
     Args:
-        tour: tour as matrix indices
-        nodes: stops to remove (never the depot)
+        tour: The tour as matrix indices.
+        nodes: The stops to remove. The depot must not be among them.
 
     Returns:
-        the shortened tour
+        The shortened tour.
     """
     return tour[~np.isin(tour, nodes)]
 
 
 def insert_stops(tour: np.ndarray, nodes: np.ndarray, D: np.ndarray) -> np.ndarray:
-    """Insert each node where it adds the least walking distance (cheapest insertion).
+    """Inserts each node where it adds the least walking distance (cheapest insertion).
 
-    Inserting node v between t_p and t_p+1 adds d(t_p, v) + d(v, t_p+1) - d(t_p, t_p+1).
+    Putting node v between t_p and t_p+1 adds d(t_p, v) + d(v, t_p+1) - d(t_p, t_p+1)
+    to the tour. The nodes are inserted one after another, so later nodes can
+    also be placed next to earlier ones.
 
     Args:
-        tour: tour as matrix indices, starting and ending at the depot
-        nodes: stops to insert (not yet in the tour)
-        D: distance matrix
+        tour: The tour as matrix indices, starting and ending at the depot.
+        nodes: The stops to insert. None of them may be in the tour yet.
+        D: Distance matrix.
 
     Returns:
-        the extended tour
+        The extended tour.
     """
     for node in nodes:
         detour = D[tour[:-1], node] + D[node, tour[1:]] - D[tour[:-1], tour[1:]]
@@ -53,24 +63,30 @@ def insert_stops(tour: np.ndarray, nodes: np.ndarray, D: np.ndarray) -> np.ndarr
 
 
 class ExtendedHeuristic:
-    """Batches and tours of one instance during the randomized improvement phase.
+    """Holds the batches and tours of one instance during the improvement phase.
 
-    batches[b]   order positions of batch b (empty list if the batch was dropped)
-    tours[b]     tour of batch b ([depot, depot] if the batch is empty)
-    lengths[b]   walking distance of tours[b]
-    loads[b]     total weight of batch b
-    batch_of[k]  batch of order k
-    savings[k]   estimated shortening of k's tour if order k is taken out
-    changed[b]   True if tours[b] changed since its last 2-opt
+    Several values are kept up to date after every move, so the operators
+    don't have to recompute them from scratch each time.
+
+    Attributes:
+        batches: Order positions of each batch. A batch that has been emptied
+            stays as an empty list until to_solution drops it.
+        tours: The tour of each batch; an empty batch has the tour [depot, depot].
+        lengths: Walking distance of each tour.
+        loads: Total weight of each batch.
+        batch_of: For each order, the batch it currently belongs to.
+        savings: For each order, an estimate of how much shorter its tour
+            would become without it.
+        changed: For each batch, whether its tour changed since its last 2-opt.
     """
 
     def __init__(self, instance: Instance, batches: list[np.ndarray], seed: int):
-        """Start from the given batches with nearest-neighbour tours.
+        """Sets up the search from the given batches with nearest-neighbour tours.
 
         Args:
-            instance: the instance to solve
-            batches: start batches (order positions), e.g. from construct_batches
-            seed: seed of the random number generator
+            instance: The instance to solve.
+            batches: Start batches as order positions, usually from construct_batches.
+            seed: Seed of the random number generator.
         """
         self.instance = instance
         self.D = instance.D
@@ -84,25 +100,23 @@ class ExtendedHeuristic:
             self.batch_of[batch] = b
         self.changed = np.ones(len(self.batches), dtype=bool)
 
-        # All pick locations of all orders as one flat array (as in construct_batches),
-        # so that a value per location can be summed per order with one bincount
-        n_nodes = np.array([len(nodes) for nodes in instance.order_nodes])
-        self.owner = np.repeat(np.arange(instance.n_orders), n_nodes)
-        self.all_nodes = np.concatenate(instance.order_nodes)
+        # The same flat arrays as in construct_batches, so that a value per pick
+        # location can be summed per order with a single bincount
+        _, self.owner, self.all_nodes = flatten_order_nodes(instance)
         self.savings = np.zeros(instance.n_orders)
         for b in range(len(self.batches)):
             self.update_savings(b)
         self.update_edges()
 
-    # ------------------------------------------------------------------
-    # Bookkeeping
-    # ------------------------------------------------------------------
-    def update_savings(self, b: int) -> None:
-        """Estimate for every order of batch b how much its tour shortens without it.
+    # Bookkeeping, called after every change to a tour
 
-        A stop saves d(prev, stop) + d(stop, next) - d(prev, next) when it is
-        removed alone. An order saves the sum over the stops that no other
-        order of the batch needs.
+    def update_savings(self, b: int) -> None:
+        """Estimates, for every order in batch b, how much shorter its tour gets without it.
+
+        Removing a single stop saves d(prev, stop) + d(stop, next) - d(prev, next).
+        An order can only free the stops that no other order of its batch needs,
+        so its saving is the sum over those stops. This is an estimate, because
+        removing several stops at once can save slightly more or less.
         """
         if not self.batches[b]:
             return
@@ -119,46 +133,47 @@ class ExtendedHeuristic:
             self.savings[k] = stop_saving[nodes[n_orders_at[nodes] == 1]].sum()
 
     def update_edges(self) -> None:
-        """Store all edges (consecutive stops) of all tours in flat arrays."""
+        """Stores the edges of all tours in flat arrays, so relocate can scan them in one go."""
         self.edge_from = np.concatenate([tour[:-1] for tour in self.tours])
         self.edge_to = np.concatenate([tour[1:] for tour in self.tours])
         self.edge_length = self.D[self.edge_from, self.edge_to]
-        # index of the first edge of every tour (each tour has at least one edge)
+        # Where each tour's edges start in the flat arrays. Every tour has at
+        # least one edge, which np.minimum.reduceat in relocate relies on.
         self.edge_start = np.cumsum([0] + [len(tour) - 1 for tour in self.tours[:-1]])
 
     def tour_without(self, b: int, order: int) -> np.ndarray:
-        """Tour of batch b without the stops that only the order needs."""
+        """Returns the tour of batch b without the stops that only this order needs."""
         others = [k for k in self.batches[b] if k != order]
         if not others:
-            return self.tours[b][[0, -1]]  # batch becomes empty
+            return self.tours[b][[0, -1]]  # the batch becomes empty
         nodes = np.setdiff1d(self.instance.order_nodes[order], batch_nodes(self.instance, others))
         return remove_stops(self.tours[b], nodes)
 
     def tour_with(self, tour: np.ndarray, order: int) -> np.ndarray:
-        """Tour with the order's stops inserted (stops already in the tour are free)."""
+        """Returns the tour with the order's stops inserted; stops already in it cost nothing."""
         new_stops = np.setdiff1d(self.instance.order_nodes[order], tour)
         return insert_stops(tour, new_stops, self.D)
 
-    # ------------------------------------------------------------------
     # Relocate operator
-    # ------------------------------------------------------------------
-    def relocate(self, order: int) -> bool:
-        """Relocate operator: move the order to another batch; if that cart is
-        full, move one of its orders back (exchange).
 
-        1. Estimate the change of the total walking distance for every
-           possible move (target batches with a free bin) and every possible
-           exchange partner (orders of other batches) at once.
-        2. Build the two new tours only for the best estimate.
-        3. Apply it if the exact total walking distance becomes shorter.
-        Infeasible moves (bins or payload exceeded) are never evaluated. A
-        batch that becomes empty is dropped.
+    def relocate(self, order: int) -> bool:
+        """Moves the order to another batch, or exchanges it with an order of a full one.
+
+        The operator works in three steps. First it estimates, all at once, how
+        the total walking distance would change for every possible move (to a
+        batch with a free bin) and every possible exchange partner (an order of
+        another batch). Then it builds the two new tours, but only for the best
+        estimate. Finally it applies that change if the exact total walking
+        distance really becomes shorter.
+
+        Moves that would exceed the bins or the payload are never evaluated.
+        A batch that becomes empty is dropped at the end.
 
         Args:
-            order: position of the order to move
+            order: Position of the order to move.
 
         Returns:
-            True if the solution was changed
+            True if the solution was changed, otherwise False.
         """
         instance, D = self.instance, self.D
         config = instance.config
@@ -167,13 +182,15 @@ class ExtendedHeuristic:
         source_tour = self.tour_without(source, order)
         saving = self.lengths[source] - tour_length(source_tour, D)
 
-        # Detour of inserting the order's stops into every tour: for each stop the
-        # cheapest edge of the tour, summed over the stops (reduceat: min per tour)
+        # The detour of inserting the order's stops into each tour. For every stop,
+        # reduceat takes the cheapest edge within each tour, and these minima are
+        # summed over the stops.
         nodes = instance.order_nodes[order]
         detours = D[nodes][:, self.edge_from] + D[nodes][:, self.edge_to] - self.edge_length
         insert_order = np.minimum.reduceat(detours, self.edge_start, axis=1).sum(axis=0)
 
-        # Detour of inserting every other order into the source tour without the order
+        # The detour of inserting each other order into the source tour, once
+        # the order itself has left it
         node_detours = (
             D[:, source_tour[:-1]] + D[:, source_tour[1:]] - D[source_tour[:-1], source_tour[1:]]
         ).min(axis=1)
@@ -181,7 +198,7 @@ class ExtendedHeuristic:
             self.owner, weights=node_detours[self.all_nodes], minlength=instance.n_orders
         )
 
-        # Move: target batches with a free bin and enough payload
+        # Plain move: possible into any other batch with a free bin and enough payload
         n_orders = np.array([len(batch) for batch in self.batches])
         can_move = (
             (n_orders > 0)
@@ -191,7 +208,8 @@ class ExtendedHeuristic:
         can_move[source] = False
         move_estimate = np.where(can_move, insert_order - saving, np.inf)
 
-        # Exchange: partner q from another batch, both carts within the payload
+        # Exchange: the partner comes from another batch, and both carts must
+        # stay within the payload afterwards
         partner_batch = self.batch_of
         can_swap = (
             (partner_batch != source)
@@ -207,7 +225,7 @@ class ExtendedHeuristic:
         target = int(move_estimate.argmin())
         partner = int(swap_estimate.argmin())
         if min(move_estimate[target], swap_estimate[partner]) >= -EPSILON:
-            return False  # not even the best estimate shortens the tours
+            return False  # not even the best estimate makes the tours shorter
         if move_estimate[target] <= swap_estimate[partner]:
             partner = None
             target_tour = self.tour_with(self.tours[target], order)
@@ -236,7 +254,7 @@ class ExtendedHeuristic:
         source_tour: np.ndarray,
         target_tour: np.ndarray,
     ) -> None:
-        """Move the order from source to target (and the partner back) and store the new tours."""
+        """Moves the order from source to target (and the partner back) and stores the new tours."""
         weights = self.instance.order_weights
         moves = [(order, source, target)]
         if partner is not None:
@@ -254,14 +272,15 @@ class ExtendedHeuristic:
             self.update_savings(b)
         self.update_edges()
 
-    # ------------------------------------------------------------------
-    # 2-opt and improvement phase
-    # ------------------------------------------------------------------
+    # 2-opt and the improvement phase
+
     def improve_random_tour(self) -> bool:
-        """Apply 2-opt to a random tour that changed since its last 2-opt.
+        """Applies 2-opt to a random tour that has changed since its last 2-opt.
+
+        Tours that haven't changed are skipped, since 2-opt would find nothing new.
 
         Returns:
-            True if the tour became shorter
+            True if the tour became shorter, otherwise False.
         """
         candidates = np.flatnonzero(self.changed)
         if len(candidates) == 0:
@@ -278,12 +297,13 @@ class ExtendedHeuristic:
         return False
 
     def run(self, p_relocate: float, max_no_improvement: int) -> None:
-        """Randomized improvement phase (replaces lines 11-15 of Algorithm 1).
+        """Runs the randomized improvement phase, which replaces lines 11-15 of Algorithm 1.
 
         Args:
-            p_relocate: probability of choosing the relocate operator instead of 2-opt
-            max_no_improvement: stop after this many iterations in a row
-                without improvement
+            p_relocate: Probability of trying the relocate operator instead of
+                2-opt in an iteration.
+            max_no_improvement: The phase stops after this many iterations in
+                a row without an improvement.
         """
         no_improvement = 0
         while no_improvement < max_no_improvement:
@@ -295,7 +315,7 @@ class ExtendedHeuristic:
             no_improvement = 0 if improved else no_improvement + 1
 
     def to_solution(self, runtime_s: float) -> Solution:
-        """Return the current batches and tours as a Solution; empty batches are dropped."""
+        """Packs the current batches and tours into a Solution, leaving out empty batches."""
         kept = [b for b, batch in enumerate(self.batches) if batch]
         return Solution(
             self.instance,
@@ -309,17 +329,19 @@ class ExtendedHeuristic:
 def extended_picking_heuristic(
     instance: Instance, seed: int, p_relocate: float, max_no_improvement: int
 ) -> Solution:
-    """Solve an instance with the construction phase of Algorithm 1 and the
+    """Solves an instance with the construction phase of Algorithm 1 and the
     randomized improvement phase (relocate operator or 2-opt).
 
     Args:
-        instance: the instance to solve
-        seed: seed of the random number generator
-        p_relocate: probability of choosing the relocate operator instead of 2-opt
-        max_no_improvement: stop after this many iterations in a row without improvement
+        instance: The instance to solve.
+        seed: Seed of the random number generator.
+        p_relocate: Probability of trying the relocate operator instead of
+            2-opt in an iteration.
+        max_no_improvement: The search stops after this many iterations in a
+            row without an improvement.
 
     Returns:
-        the solution with the batches and their improved tours
+        A solution with the batches, their improved tours and the runtime.
     """
     start_time = time.perf_counter()
     search = ExtendedHeuristic(instance, construct_batches(instance), seed)

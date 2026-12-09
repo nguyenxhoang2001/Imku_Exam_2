@@ -1,27 +1,26 @@
 """Feasibility check of a solution (Task 5).
 
-[ADDED - Task 5] This whole file is new.
+check_feasibility() checks every requirement of the problem statement and
+recomputes the walking distance and duration of each tour without relying on
+anything the heuristics use. A checker that reused their code could not catch
+their mistakes, so:
+    - distances come straight from the NetworkX graph (Dijkstra), not from
+      the distance matrix D
+    - weights, picking times and pick locations come straight from the order
+      lines (quantity * weight_kg, aisle and position), not from the per-order
+      arrays of the instance (order_weights, order_pick_times, order_nodes)
 
-check_feasibility() controls every aspect of the problem statement and
-recomputes walking distance and duration of every tour INDEPENDENTLY of the
-heuristic:
-    - distances come directly from the NetworkX graph (Dijkstra), not from
-      the NumPy distance matrix D that the heuristics use
-    - weights, pick times and pick locations come directly from the order
-      lines (quantity * weight_kg, aisle/position), not from the per-order
-      arrays (order_weights, order_pick_times, order_nodes) of the instance
-
-Checked points:
-    1. every order of the instance is in exactly one batch
-       (none missing, none twice, no unknown orders), no empty batches
-    2. orders per batch <= number of bins of the cart
-    3. weight per batch <= maximum payload of the cart
-    4. one tour per batch, every tour starts and ends at the depot and does
-       not return to the depot in between
-    5. every stop is a pick location, no pick location is visited twice,
-       every pick location needed by the batch is visited, no unneeded stop
-    6. walking distance and duration reported by the Solution class are equal
-       to the independently recomputed values
+The check covers six points:
+    1. Every order is in exactly one batch: none is missing, none appears
+       twice, there are no unknown orders, and no batch is empty.
+    2. No batch has more orders than the cart has bins.
+    3. No batch is heavier than the cart's maximum payload.
+    4. There is one tour per batch, and every tour starts and ends at the
+       depot without passing through it in between.
+    5. Every stop is a pick location, none is visited twice, every pick
+       location the batch needs is visited, and there are no extra stops.
+    6. The walking distance and duration reported by the Solution class match
+       the recomputed values.
 """
 
 from dataclasses import dataclass, field
@@ -32,19 +31,19 @@ import numpy as np
 from src.solution import Solution
 from src.warehouse_graph import DEPOT, pick_node
 
-# Allowed difference between reported and recomputed values (rounding noise)
+# Reported and recomputed values may differ by this much (rounding noise)
 TOLERANCE = 1e-6
-# Maximum number of order IDs written into one violation message
+# Longer lists of order IDs are cut off in violation messages
 MAX_IDS_IN_MESSAGE = 10
 
 
 class GraphDistances:
-    """Shortest walking distances computed directly on the NetworkX graph.
+    """Computes shortest walking distances directly on the NetworkX graph.
 
-    For every start node, Dijkstra is run once and all distances from that
-    node are cached. The warehouse graph is the same for all instances, so
-    one object can be reused for all checks of a run (much faster than one
-    nx.shortest_path_length call per pair of stops).
+    Dijkstra runs once per start node, and all distances from that node are
+    cached. Since every instance shares the same warehouse graph, one object
+    can serve all checks of a run, which is much faster than calling
+    nx.shortest_path_length for every pair of stops.
     """
 
     def __init__(self, graph: nx.Graph):
@@ -52,7 +51,7 @@ class GraphDistances:
         self._cache: dict = {}
 
     def __call__(self, a, b) -> float:
-        """Shortest walking distance between the node labels a and b in metres."""
+        """Returns the shortest walking distance between nodes a and b in metres."""
         if a not in self._cache:
             self._cache[a] = nx.single_source_dijkstra_path_length(self.graph, a, weight="weight")
         return float(self._cache[a][b])
@@ -60,11 +59,15 @@ class GraphDistances:
 
 @dataclass
 class FeasibilityReport:
-    """Result of check_feasibility for one solution.
+    """The result of check_feasibility for one solution.
 
-    violations   list of violated points (empty = feasible)
-    lengths      independently recomputed walking distance of every tour (m)
-    durations    independently recomputed duration of every tour (s)
+    Attributes:
+        instance_name: Name of the checked instance.
+        heuristic: Heuristic that produced the solution.
+        violations: Description of each violated point; an empty list means
+            the solution is feasible.
+        lengths: Recomputed walking distance of each tour in metres.
+        durations: Recomputed duration of each tour in seconds.
     """
 
     instance_name: str
@@ -75,10 +78,11 @@ class FeasibilityReport:
 
     @property
     def is_feasible(self) -> bool:
+        """True if no point was violated."""
         return not self.violations
 
     def message(self) -> str:
-        """Text for the console: short note if feasible, otherwise all violations."""
+        """Text for the console: a short note if feasible, otherwise every violation."""
         head = f"{self.instance_name} ({self.heuristic})"
         if self.is_feasible:
             return (
@@ -103,7 +107,7 @@ class FeasibilityReport:
 
 
 def _short_list(ids) -> str:
-    """Order IDs as text, shortened to MAX_IDS_IN_MESSAGE entries."""
+    """Joins order IDs into text, cut off after MAX_IDS_IN_MESSAGE entries."""
     ids = [str(i) for i in ids]
     text = ", ".join(ids[:MAX_IDS_IN_MESSAGE])
     if len(ids) > MAX_IDS_IN_MESSAGE:
@@ -112,7 +116,11 @@ def _short_list(ids) -> str:
 
 
 def _labels(nodes) -> str:
-    """Pick location labels as "aisle-position", e.g. [("pick", 3, 12)] -> "3-12"."""
+    """Writes pick locations as "aisle-position", e.g. ("pick", 3, 12) becomes "3-12".
+
+    This deliberately does not reuse solution.stop_labels, because the
+    checker should not depend on the code it checks.
+    """
     texts = [
         f"{n[1]}-{n[2]}" if isinstance(n, tuple) and n[0] == "pick" else str(n) for n in nodes
     ]
@@ -120,13 +128,18 @@ def _labels(nodes) -> str:
 
 
 def _order_data_from_lines(solution: Solution) -> tuple[dict, dict, dict]:
-    """Weight, pick time and pick locations per order ID, taken directly from
-    the order lines (not from the per-order arrays the heuristics use).
+    """Works out weight, picking time and pick locations of each order from its lines.
+
+    These values are taken straight from the order lines rather than from the
+    per-order arrays that the heuristics use.
+
+    Args:
+        solution: The solution whose instance provides the order lines.
 
     Returns:
-        weight[order_id]     sum of quantity * weight_kg in kg
-        pick_time[order_id]  sum of (fixed time + time per unit * quantity) in s
-        locations[order_id]  set of pick location labels ("pick", aisle, position)
+        Three dicts keyed by order ID: the weight in kg (sum of quantity times
+        weight_kg), the picking time in seconds (fixed time plus time per unit
+        for every line), and the set of pick location labels.
     """
     config = solution.instance.config
     weight: dict = {}
@@ -137,7 +150,7 @@ def _order_data_from_lines(solution: Solution) -> tuple[dict, dict, dict]:
     ).iter_rows()
     for order_id, quantity, weight_kg, aisle, position in rows:
         weight[order_id] = weight.get(order_id, 0.0) + quantity * weight_kg
-        # pick time is charged for EVERY order line, even at a shared stop
+        # Picking time is charged for every order line, even at a shared stop
         line_time = config.pick_time_per_line_s + config.pick_time_per_unit_s * quantity
         pick_time[order_id] = pick_time.get(order_id, 0.0) + line_time
         locations.setdefault(order_id, set()).add(pick_node(aisle, position))
@@ -145,15 +158,21 @@ def _order_data_from_lines(solution: Solution) -> tuple[dict, dict, dict]:
 
 
 def _check_assignment(solution: Solution, violations: list[str]) -> list[np.ndarray]:
-    """Point 1: every order in exactly one batch, no unknown orders, no empty batch.
+    """Checks point 1: every order is in exactly one batch, and no batch is empty or
+    contains unknown orders.
+
+    Args:
+        solution: The solution to check.
+        violations: List that any violations found are appended to.
 
     Returns:
-        per batch the valid order positions (unknown positions removed), so the
-        following checks can continue even if the assignment is broken
+        The valid order positions of each batch, with unknown positions
+        removed, so that the remaining checks can still run on a broken
+        assignment.
     """
     n_orders = solution.instance.n_orders
     order_ids = solution.instance.order_ids
-    count = np.zeros(n_orders, dtype=int)  # how often each order is assigned
+    count = np.zeros(n_orders, dtype=int)  # how many batches each order appears in
     valid_batches = []
     for b, batch in enumerate(solution.batches, start=1):
         batch = np.asarray(batch, dtype=int)
@@ -179,16 +198,16 @@ def _check_assignment(solution: Solution, violations: list[str]) -> list[np.ndar
 def check_feasibility(
     solution: Solution, distances: GraphDistances | None = None
 ) -> FeasibilityReport:
-    """Check all constraints of the problem and recompute every tour with the graph.
+    """Checks all constraints of the problem and recomputes every tour on the graph.
 
     Args:
-        solution: the solution to check (from any heuristic)
-        distances: shortest-path oracle on the graph; pass one object for all
-            checks of a run to reuse its cache (None = create a new one)
+        solution: The solution to check, from either heuristic.
+        distances: Shortest distances on the graph. Passing the same object to
+            every check of a run reuses its cache; with None a new one is created.
 
     Returns:
-        report with the list of violated points and the recomputed lengths and
-        durations of all tours
+        A report with the violated points and the recomputed lengths and
+        durations of all tours.
     """
     instance = solution.instance
     config = instance.config
@@ -197,14 +216,14 @@ def check_feasibility(
         distances = GraphDistances(warehouse.graph)
     violations: list[str] = []
 
-    # --- Point 1: assignment of orders to batches ---------------------------
+    # Point 1: every order is assigned to exactly one batch
     batches = _check_assignment(solution, violations)
     weight, pick_time, locations = _order_data_from_lines(solution)
     for order_id in instance.order_ids:
         if order_id not in locations:
             violations.append(f"Order {order_id} has no order lines")
 
-    # --- Point 4: one tour per batch -------------------------------------------
+    # Point 4 (first part): there is one tour per batch
     if len(solution.tours) != len(batches):
         violations.append(
             f"{len(batches)} batches but {len(solution.tours)} tours (must be one tour per batch)"
@@ -214,11 +233,11 @@ def check_feasibility(
     for b, (batch, tour) in enumerate(zip(batches, solution.tours), start=1):
         ids = instance.order_ids[batch]
 
-        # --- Point 2: number of orders <= number of bins -----------------------
+        # Point 2: the batch fits into the cart's bins
         if len(ids) > config.cart_bins:
             violations.append(f"Batch {b}: {len(ids)} orders but only {config.cart_bins} bins")
 
-        # --- Point 3: weight <= maximum payload -------------------------------
+        # Point 3: the batch is within the cart's payload
         batch_weight = sum(weight.get(order_id, 0.0) for order_id in ids)
         if batch_weight > config.cart_max_weight_kg + TOLERANCE:
             violations.append(
@@ -226,7 +245,7 @@ def check_feasibility(
                 f"{config.cart_max_weight_kg} kg"
             )
 
-        # --- Point 4: start and end at the depot ------------------------------
+        # Point 4: the tour starts and ends at the depot
         tour = np.asarray(tour, dtype=int)
         if tour.size == 0 or (tour < 0).any() or (tour >= len(warehouse.nodes)).any():
             violations.append(f"Tour {b}: contains invalid node indices")
@@ -240,7 +259,7 @@ def check_feasibility(
         if DEPOT in stops:
             violations.append(f"Tour {b}: returns to the depot in between")
 
-        # --- Point 5: stops = pick locations needed by the batch --------------
+        # Point 5: the stops are exactly the pick locations the batch needs
         stops_without_depot = [s for s in stops if s != DEPOT]
         not_pick = [s for s in stops_without_depot if s[0] != "pick"]
         if not_pick:
@@ -256,8 +275,8 @@ def check_feasibility(
         if extra:
             violations.append(f"Tour {b}: unneeded stops: {_labels(extra)}")
 
-        # --- Point 6: recompute length and duration with the graph ------------
-        # between two stops the picker walks the shortest path in the graph
+        # Point 6: recompute length and duration on the graph. Between two stops,
+        # the picker walks the shortest path.
         length = sum(distances(u, v) for u, v in zip(labels[:-1], labels[1:]))
         picking = sum(pick_time.get(order_id, 0.0) for order_id in ids)
         duration = (
@@ -266,14 +285,14 @@ def check_feasibility(
         lengths.append(length)
         durations.append(duration)
 
-    # Compare with what the Solution class reports (computed with matrix D)
+    # Compare with what the Solution class reports, which it computes with matrix D
     lengths = np.array(lengths, dtype=float)
     durations = np.array(durations, dtype=float)
     if len(solution.tours) == len(batches) and not np.isnan(lengths).any():
         try:
             reported_lengths = solution.tour_lengths()
             reported_durations = solution.tour_durations()
-        except IndexError:  # unknown order positions, already reported above
+        except IndexError:  # caused by unknown order positions, already reported above
             reported_lengths, reported_durations = lengths, durations
         for b in np.flatnonzero(np.abs(reported_lengths - lengths) > TOLERANCE):
             violations.append(
