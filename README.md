@@ -27,7 +27,7 @@ Alle Einstellungen stehen als Konstanten oben in `main.py`. Jede Kombination aus
 | `N_ORDERS` | nur die ersten *n* Aufträge eines Tages nach Auftrags-ID, `None` = alle |
 | `HEURISTICS` | `"basic"` (Aufgabe 4) und/oder `"extended"` (Aufgabe 7) |
 | `SEED` | Seed des Zufallszahlengenerators der erweiterten Heuristik |
-| `P_RELOCATE` | Wahrscheinlichkeit, dass in einer Iteration der Verschiebe-Operator statt 2-opt gewählt wird |
+| `P_RELOCATE` | Wahrscheinlichkeit, dass in einer Iteration der  Operator (Verschieben bzw. Tauschen) statt 2-opt gewählt wird |
 | `MAX_NO_IMPROVEMENT` | Abbruch nach so vielen Iterationen in Folge ohne Verbesserung |
 
 ## Projektstruktur
@@ -43,7 +43,7 @@ Alle Einstellungen stehen als Konstanten oben in `main.py`. Jede Kombination aus
 │   ├── warehouse_graph.py     Lagergraph und Distanzmatrix (Aufgabe 3)
 │   ├── instance.py            Instanz und Instanzgenerator (Aufgabe 3)
 │   ├── heuristic.py           Heuristik nach Algorithmus 1 (Aufgabe 4)
-│   ├── extended_heuristic.py  erweiterte Heuristik mit Verschiebe-Operator (Aufgabe 7)
+│   ├── extended_heuristic.py  erweiterte Heuristik mit Verschiebe- und Tausch-Operator (Aufgabe 7)
 │   └── solution.py            Lösung: Batches, Touren, Kennzahlen (Aufgabe 5)
 ├── tests/                     Tests mit kleinen, von Hand nachrechenbaren Beispielen
 └── output/                    alle Ergebnisse (wird von main.py erzeugt)

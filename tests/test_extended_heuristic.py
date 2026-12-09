@@ -65,10 +65,23 @@ def test_relocate_moves_order_to_shared_stop(search, warehouse):
     assert search.lengths.tolist() == pytest.approx([28.0, 26.0])
 
 
-def test_relocate_ignores_full_carts(search):
-    # Batch 0 already holds two orders (= number of bins)
-    assert not search.relocate(2)
-    assert search.batches == [[0, 1], [2]]
+def test_relocate_exchanges_with_full_cart(search, warehouse):
+    # Batch 0 is full (2 bins). Order 2 goes to batch 0, where (4, 1) is already
+    # visited, and order 0 comes back: [1, 2] = 13 + 13 = 26 m, [0] = 14 + 14 = 28 m
+    # instead of 48 + 26 m (-20 m). Payload: 4 + 13 = 17 kg and 12 kg.
+    assert search.relocate(2)
+    assert search.batches == [[1, 2], [0]]
+    assert search.batch_of.tolist() == [1, 0, 0]
+    assert search.loads.tolist() == pytest.approx([17.0, 12.0])
+    assert search.lengths.tolist() == pytest.approx([26.0, 28.0])
+
+
+def test_relocate_without_improvement_changes_nothing(search):
+    # After the exchange no move or exchange shortens the tours any more
+    assert search.relocate(2)
+    for order in range(3):
+        assert not search.relocate(order)
+    assert search.batches == [[1, 2], [0]]
 
 
 def test_relocate_drops_empty_batch(warehouse):

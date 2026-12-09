@@ -52,7 +52,7 @@ HEURISTICS = ["basic", "extended"]
 # Extended heuristic (Task 7)
 SEED = 42  # seed of the random number generator
 P_RELOCATE = 0.5  # probability of the relocate operator instead of 2-opt per iteration
-MAX_NO_IMPROVEMENT = 1000  # stop after this many iterations in a row without improvement
+MAX_NO_IMPROVEMENT = 100  # stop after this many iterations in a row without improvement
 
 # [ADDED - Task 1/5/6: switches] ------------------------------------------
 RUN_FEASIBILITY_CHECK = True  # Task 5: check every solution, recompute tours with the graph

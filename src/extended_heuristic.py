@@ -3,10 +3,12 @@
 The construction phase is the same as in Algorithm 1 (batches and
 nearest-neighbour tours). The improvement phase is replaced by a randomized
 local search: in every iteration a random number decides whether
-    - the relocate operator moves a random order to another batch, or
+    - the relocate operator moves a random order to another batch (and, if
+      that cart is full, moves one of its orders back), or
     - 2-opt improves a random tour that changed since its last 2-opt.
-Only moves that shorten the total walking distance are applied. The phase
-ends after max_no_improvement iterations in a row without improvement.
+Only moves that shorten the total walking distance are applied, so every
+solution stays feasible. The phase ends after max_no_improvement iterations
+in a row without improvement.
 """
 
 import time
@@ -58,6 +60,7 @@ class ExtendedHeuristic:
     lengths[b]   walking distance of tours[b]
     loads[b]     total weight of batch b
     batch_of[k]  batch of order k
+    savings[k]   estimated shortening of k's tour if order k is taken out
     changed[b]   True if tours[b] changed since its last 2-opt
     """
 
@@ -70,80 +73,190 @@ class ExtendedHeuristic:
             seed: seed of the random number generator
         """
         self.instance = instance
+        self.D = instance.D
         self.rng = np.random.default_rng(seed)
-        D = instance.D
         self.batches = [[int(k) for k in batch] for batch in batches]
         self.tours = construct_tours(instance, self.batches)
-        self.lengths = np.array([tour_length(tour, D) for tour in self.tours])
+        self.lengths = np.array([tour_length(tour, self.D) for tour in self.tours])
         self.loads = np.array([instance.order_weights[batch].sum() for batch in self.batches])
         self.batch_of = np.empty(instance.n_orders, dtype=int)
         for b, batch in enumerate(self.batches):
             self.batch_of[batch] = b
         self.changed = np.ones(len(self.batches), dtype=bool)
 
-    def relocate(self, order: int) -> bool:
-        """Relocate operator: move the order to the batch where it shortens the
-        total walking distance most.
+        # All pick locations of all orders as one flat array (as in construct_batches),
+        # so that a value per location can be summed per order with one bincount
+        n_nodes = np.array([len(nodes) for nodes in instance.order_nodes])
+        self.owner = np.repeat(np.arange(instance.n_orders), n_nodes)
+        self.all_nodes = np.concatenate(instance.order_nodes)
+        self.savings = np.zeros(instance.n_orders)
+        for b in range(len(self.batches)):
+            self.update_savings(b)
+        self.update_edges()
 
-        The order's stops are removed from the source tour unless another order
-        of the batch still needs them, and inserted into the target tour by
-        cheapest insertion. A batch that becomes empty is dropped.
+    # ------------------------------------------------------------------
+    # Bookkeeping
+    # ------------------------------------------------------------------
+    def update_savings(self, b: int) -> None:
+        """Estimate for every order of batch b how much its tour shortens without it.
+
+        A stop saves d(prev, stop) + d(stop, next) - d(prev, next) when it is
+        removed alone. An order saves the sum over the stops that no other
+        order of the batch needs.
+        """
+        if not self.batches[b]:
+            return
+        tour = self.tours[b]
+        stop_saving = np.zeros(len(self.D))
+        before, stops, after = tour[:-2], tour[1:-1], tour[2:]
+        stop_saving[stops] = (
+            self.D[before, stops] + self.D[stops, after] - self.D[before, after]
+        )
+        batch_nodes_all = np.concatenate([self.instance.order_nodes[k] for k in self.batches[b]])
+        n_orders_at = np.bincount(batch_nodes_all, minlength=len(self.D))
+        for k in self.batches[b]:
+            nodes = self.instance.order_nodes[k]
+            self.savings[k] = stop_saving[nodes[n_orders_at[nodes] == 1]].sum()
+
+    def update_edges(self) -> None:
+        """Store all edges (consecutive stops) of all tours in flat arrays."""
+        self.edge_from = np.concatenate([tour[:-1] for tour in self.tours])
+        self.edge_to = np.concatenate([tour[1:] for tour in self.tours])
+        self.edge_length = self.D[self.edge_from, self.edge_to]
+        # index of the first edge of every tour (each tour has at least one edge)
+        self.edge_start = np.cumsum([0] + [len(tour) - 1 for tour in self.tours[:-1]])
+
+    def tour_without(self, b: int, order: int) -> np.ndarray:
+        """Tour of batch b without the stops that only the order needs."""
+        others = [k for k in self.batches[b] if k != order]
+        if not others:
+            return self.tours[b][[0, -1]]  # batch becomes empty
+        nodes = np.setdiff1d(self.instance.order_nodes[order], batch_nodes(self.instance, others))
+        return remove_stops(self.tours[b], nodes)
+
+    def tour_with(self, tour: np.ndarray, order: int) -> np.ndarray:
+        """Tour with the order's stops inserted (stops already in the tour are free)."""
+        new_stops = np.setdiff1d(self.instance.order_nodes[order], tour)
+        return insert_stops(tour, new_stops, self.D)
+
+    # ------------------------------------------------------------------
+    # Relocate operator
+    # ------------------------------------------------------------------
+    def relocate(self, order: int) -> bool:
+        """Relocate operator: move the order to another batch; if that cart is
+        full, move one of its orders back (exchange).
+
+        1. Estimate the change of the total walking distance for every
+           possible move (target batches with a free bin) and every possible
+           exchange partner (orders of other batches) at once.
+        2. Build the two new tours only for the best estimate.
+        3. Apply it if the exact total walking distance becomes shorter.
+        Infeasible moves (bins or payload exceeded) are never evaluated. A
+        batch that becomes empty is dropped.
 
         Args:
             order: position of the order to move
 
         Returns:
-            True if the order was moved
+            True if the solution was changed
         """
-        instance = self.instance
+        instance, D = self.instance, self.D
         config = instance.config
+        weights = instance.order_weights
         source = self.batch_of[order]
-        nodes = instance.order_nodes[order]
-        weight = instance.order_weights[order]
+        source_tour = self.tour_without(source, order)
+        saving = self.lengths[source] - tour_length(source_tour, D)
 
-        # Possible targets: other, not empty batches with a free bin and enough payload
+        # Detour of inserting the order's stops into every tour: for each stop the
+        # cheapest edge of the tour, summed over the stops (reduceat: min per tour)
+        nodes = instance.order_nodes[order]
+        detours = D[nodes][:, self.edge_from] + D[nodes][:, self.edge_to] - self.edge_length
+        insert_order = np.minimum.reduceat(detours, self.edge_start, axis=1).sum(axis=0)
+
+        # Detour of inserting every other order into the source tour without the order
+        node_detours = (
+            D[:, source_tour[:-1]] + D[:, source_tour[1:]] - D[source_tour[:-1], source_tour[1:]]
+        ).min(axis=1)
+        insert_into_source = np.bincount(
+            self.owner, weights=node_detours[self.all_nodes], minlength=instance.n_orders
+        )
+
+        # Move: target batches with a free bin and enough payload
         n_orders = np.array([len(batch) for batch in self.batches])
-        fits = (
+        can_move = (
             (n_orders > 0)
             & (n_orders < config.cart_bins)
-            & (self.loads + weight <= config.cart_max_weight_kg)
+            & (self.loads + weights[order] <= config.cart_max_weight_kg)
         )
-        fits[source] = False
-        targets = np.flatnonzero(fits)
-        if len(targets) == 0:
-            return False
+        can_move[source] = False
+        move_estimate = np.where(can_move, insert_order - saving, np.inf)
 
-        # Source tour without the order
-        others = [k for k in self.batches[source] if k != order]
-        if others:
-            still_needed = batch_nodes(instance, others)
-            source_tour = remove_stops(self.tours[source], np.setdiff1d(nodes, still_needed))
+        # Exchange: partner q from another batch, both carts within the payload
+        partner_batch = self.batch_of
+        can_swap = (
+            (partner_batch != source)
+            & (self.loads[source] - weights[order] + weights <= config.cart_max_weight_kg)
+            & (self.loads[partner_batch] - weights + weights[order] <= config.cart_max_weight_kg)
+        )
+        swap_estimate = np.where(
+            can_swap,
+            insert_order[partner_batch] - self.savings + insert_into_source - saving,
+            np.inf,
+        )
+
+        target = int(move_estimate.argmin())
+        partner = int(swap_estimate.argmin())
+        if min(move_estimate[target], swap_estimate[partner]) >= -EPSILON:
+            return False  # not even the best estimate shortens the tours
+        if move_estimate[target] <= swap_estimate[partner]:
+            partner = None
+            target_tour = self.tour_with(self.tours[target], order)
         else:
-            source_tour = self.tours[source][[0, -1]]  # batch becomes empty
-        saving = self.lengths[source] - tour_length(source_tour, instance.D)
+            target = int(partner_batch[partner])
+            source_tour = self.tour_with(source_tour, partner)
+            target_tour = self.tour_with(self.tour_without(target, partner), order)
 
-        # Best target: largest decrease of the total walking distance
-        best_delta, best_target, best_tour = -EPSILON, None, None
-        for target in targets:
-            new_stops = np.setdiff1d(nodes, self.tours[target])  # shared stops are free
-            target_tour = insert_stops(self.tours[target], new_stops, instance.D)
-            delta = tour_length(target_tour, instance.D) - self.lengths[target] - saving
-            if delta < best_delta:
-                best_delta, best_target, best_tour = delta, target, target_tour
-        if best_target is None:
+        delta = (
+            tour_length(source_tour, D)
+            + tour_length(target_tour, D)
+            - self.lengths[source]
+            - self.lengths[target]
+        )
+        if delta >= -EPSILON:
             return False
-
-        self.batches[source].remove(order)
-        self.batches[best_target].append(order)
-        self.batch_of[order] = best_target
-        self.loads[source] -= weight
-        self.loads[best_target] += weight
-        for b, tour in ((source, source_tour), (best_target, best_tour)):
-            self.tours[b] = tour
-            self.lengths[b] = tour_length(tour, instance.D)
-            self.changed[b] = True
+        self.apply(order, source, target, partner, source_tour, target_tour)
         return True
 
+    def apply(
+        self,
+        order: int,
+        source: int,
+        target: int,
+        partner: int | None,
+        source_tour: np.ndarray,
+        target_tour: np.ndarray,
+    ) -> None:
+        """Move the order from source to target (and the partner back) and store the new tours."""
+        weights = self.instance.order_weights
+        moves = [(order, source, target)]
+        if partner is not None:
+            moves.append((partner, target, source))
+        for k, from_batch, to_batch in moves:
+            self.batches[from_batch].remove(k)
+            self.batches[to_batch].append(k)
+            self.batch_of[k] = to_batch
+            self.loads[from_batch] -= weights[k]
+            self.loads[to_batch] += weights[k]
+        for b, tour in ((source, source_tour), (target, target_tour)):
+            self.tours[b] = tour
+            self.lengths[b] = tour_length(tour, self.D)
+            self.changed[b] = True
+            self.update_savings(b)
+        self.update_edges()
+
+    # ------------------------------------------------------------------
+    # 2-opt and improvement phase
+    # ------------------------------------------------------------------
     def improve_random_tour(self) -> bool:
         """Apply 2-opt to a random tour that changed since its last 2-opt.
 
@@ -155,10 +268,12 @@ class ExtendedHeuristic:
             return False
         b = int(self.rng.choice(candidates))
         self.changed[b] = False
-        tour = two_opt(self.tours[b], self.instance.D)
-        length = tour_length(tour, self.instance.D)
+        tour = two_opt(self.tours[b], self.D)
+        length = tour_length(tour, self.D)
         if length < self.lengths[b] - EPSILON:
             self.tours[b], self.lengths[b] = tour, length
+            self.update_savings(b)
+            self.update_edges()
             return True
         return False
 
