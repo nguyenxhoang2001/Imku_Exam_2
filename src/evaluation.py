@@ -25,10 +25,10 @@ import numpy as np  # noqa: E402
 import polars as pl  # noqa: E402
 
 from src.solution import Solution  # noqa: E402
-from src.visualization import save_figure #noqa: E402
+from src.visualization import save_figure  # noqa: E402
 
 # Each heuristic keeps the same color in every figure
-HEURISTIC_COLORS = {"basic": "#257de0", "extended": "#f47230"}
+HEURISTIC_COLORS = {"basic": "#0b1219", "extended": "#f47230"}
 SLOTTING_NAMES = {"chaotic": "Status quo (chaotic)", "frequency": "Frequency-based"}
 TEXT_COLOR = "#191919"
 GRID_COLOR = "#e6e6e6"
