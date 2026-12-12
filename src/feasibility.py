@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 import networkx as nx
 import numpy as np
 
+from src.data_loader import WarehouseConfig
 from src.solution import Solution
 from src.warehouse_graph import DEPOT, pick_node
 
@@ -195,6 +196,122 @@ def _check_assignment(solution: Solution, violations: list[str]) -> list[np.ndar
     return valid_batches
 
 
+def _check_cart(
+    b: int, ids: np.ndarray, weight: dict, config: WarehouseConfig, violations: list[str]
+) -> None:
+    """Checks points 2 and 3: the batch fits into the cart's bins and payload.
+
+    Args:
+        b: Number of the batch, counted from 1, used in the messages.
+        ids: Order IDs of the batch.
+        weight: Weight of each order in kg, keyed by order ID.
+        config: Warehouse and cart parameters.
+        violations: List that any violations found are appended to.
+    """
+    # Point 2: the batch fits into the cart's bins
+    if len(ids) > config.cart_bins:
+        violations.append(f"Batch {b}: {len(ids)} orders but only {config.cart_bins} bins")
+
+    # Point 3: the batch is within the cart's payload
+    batch_weight = sum(weight.get(order_id, 0.0) for order_id in ids)
+    if batch_weight > config.cart_max_weight_kg + TOLERANCE:
+        violations.append(
+            f"Batch {b}: weight {batch_weight:.2f} kg exceeds payload "
+            f"{config.cart_max_weight_kg} kg"
+        )
+
+
+def _check_tour(b: int, labels: list, needed: set, violations: list[str]) -> None:
+    """Checks points 4 and 5: the tour runs from depot to depot and visits exactly
+    the pick locations its batch needs.
+
+    Args:
+        b: Number of the tour, counted from 1, used in the messages.
+        labels: Node labels of the tour in walking order.
+        needed: Pick locations of all orders in the batch.
+        violations: List that any violations found are appended to.
+    """
+    # Point 4: the tour starts and ends at the depot
+    if len(labels) < 2 or labels[0] != DEPOT or labels[-1] != DEPOT:
+        violations.append(f"Tour {b}: does not start and end at the depot")
+    stops = labels[1:-1]
+    if DEPOT in stops:
+        violations.append(f"Tour {b}: returns to the depot in between")
+
+    # Point 5: the stops are exactly the pick locations the batch needs
+    stops_without_depot = [s for s in stops if s != DEPOT]
+    not_pick = [s for s in stops_without_depot if s[0] != "pick"]
+    if not_pick:
+        violations.append(f"Tour {b}: stops that are not pick locations: {_labels(not_pick)}")
+    if len(set(stops_without_depot)) < len(stops_without_depot):
+        violations.append(f"Tour {b}: visits a pick location more than once")
+    visited = set(stops_without_depot)
+    missing = sorted(needed - visited)
+    if missing:
+        violations.append(f"Tour {b}: needed pick locations not visited: {_labels(missing)}")
+    extra = sorted(s for s in visited - needed if s[0] == "pick")
+    if extra:
+        violations.append(f"Tour {b}: unneeded stops: {_labels(extra)}")
+
+
+def _recompute_tour(
+    labels: list,
+    ids: np.ndarray,
+    pick_time: dict,
+    distances: GraphDistances,
+    config: WarehouseConfig,
+) -> tuple[float, float]:
+    """Recomputes the walking distance and duration of one tour on the graph (point 6).
+
+    Between two stops, the picker walks the shortest path.
+
+    Args:
+        labels: Node labels of the tour in walking order.
+        ids: Order IDs of the batch.
+        pick_time: Picking time of each order in seconds, keyed by order ID.
+        distances: Shortest distances on the graph.
+        config: Warehouse and cart parameters.
+
+    Returns:
+        The walking distance in metres and the duration in seconds.
+    """
+    length = sum(distances(u, v) for u, v in zip(labels[:-1], labels[1:]))
+    picking = sum(pick_time.get(order_id, 0.0) for order_id in ids)
+    duration = config.setup_time_per_tour_s + length / config.walking_speed_m_per_s + picking
+    return length, duration
+
+
+def _compare_with_reported(
+    solution: Solution, lengths: np.ndarray, durations: np.ndarray, violations: list[str]
+) -> None:
+    """Checks point 6: the Solution class reports the same lengths and durations.
+
+    The Solution class computes them with the distance matrix D, the check
+    recomputes them on the graph, so both must agree up to TOLERANCE.
+
+    Args:
+        solution: The checked solution.
+        lengths: Recomputed walking distance of each tour in metres.
+        durations: Recomputed duration of each tour in seconds.
+        violations: List that any violations found are appended to.
+    """
+    try:
+        reported_lengths = solution.tour_lengths()
+        reported_durations = solution.tour_durations()
+    except IndexError:  # caused by unknown order positions, already reported above
+        return
+    for b in np.flatnonzero(np.abs(reported_lengths - lengths) > TOLERANCE):
+        violations.append(
+            f"Tour {b + 1}: reported length {reported_lengths[b]:.3f} m differs from "
+            f"recomputed {lengths[b]:.3f} m"
+        )
+    for b in np.flatnonzero(np.abs(reported_durations - durations) > TOLERANCE):
+        violations.append(
+            f"Tour {b + 1}: reported duration {reported_durations[b]:.3f} s differs from "
+            f"recomputed {durations[b]:.3f} s"
+        )
+
+
 def check_feasibility(
     solution: Solution, distances: GraphDistances | None = None
 ) -> FeasibilityReport:
@@ -229,23 +346,12 @@ def check_feasibility(
             f"{len(batches)} batches but {len(solution.tours)} tours (must be one tour per batch)"
         )
 
+    # Points 2 to 6 for every batch and its tour
     lengths, durations = [], []
     for b, (batch, tour) in enumerate(zip(batches, solution.tours), start=1):
         ids = instance.order_ids[batch]
+        _check_cart(b, ids, weight, config, violations)
 
-        # Point 2: the batch fits into the cart's bins
-        if len(ids) > config.cart_bins:
-            violations.append(f"Batch {b}: {len(ids)} orders but only {config.cart_bins} bins")
-
-        # Point 3: the batch is within the cart's payload
-        batch_weight = sum(weight.get(order_id, 0.0) for order_id in ids)
-        if batch_weight > config.cart_max_weight_kg + TOLERANCE:
-            violations.append(
-                f"Batch {b}: weight {batch_weight:.2f} kg exceeds payload "
-                f"{config.cart_max_weight_kg} kg"
-            )
-
-        # Point 4: the tour starts and ends at the depot
         tour = np.asarray(tour, dtype=int)
         if tour.size == 0 or (tour < 0).any() or (tour >= len(warehouse.nodes)).any():
             violations.append(f"Tour {b}: contains invalid node indices")
@@ -253,57 +359,17 @@ def check_feasibility(
             durations.append(np.nan)
             continue
         labels = [warehouse.nodes[i] for i in tour]
-        if len(labels) < 2 or labels[0] != DEPOT or labels[-1] != DEPOT:
-            violations.append(f"Tour {b}: does not start and end at the depot")
-        stops = labels[1:-1]
-        if DEPOT in stops:
-            violations.append(f"Tour {b}: returns to the depot in between")
-
-        # Point 5: the stops are exactly the pick locations the batch needs
-        stops_without_depot = [s for s in stops if s != DEPOT]
-        not_pick = [s for s in stops_without_depot if s[0] != "pick"]
-        if not_pick:
-            violations.append(f"Tour {b}: stops that are not pick locations: {_labels(not_pick)}")
-        if len(set(stops_without_depot)) < len(stops_without_depot):
-            violations.append(f"Tour {b}: visits a pick location more than once")
         needed = set().union(*(locations.get(order_id, set()) for order_id in ids))
-        visited = set(stops_without_depot)
-        missing = sorted(needed - visited)
-        if missing:
-            violations.append(f"Tour {b}: needed pick locations not visited: {_labels(missing)}")
-        extra = sorted(s for s in visited - needed if s[0] == "pick")
-        if extra:
-            violations.append(f"Tour {b}: unneeded stops: {_labels(extra)}")
+        _check_tour(b, labels, needed, violations)
 
-        # Point 6: recompute length and duration on the graph. Between two stops,
-        # the picker walks the shortest path.
-        length = sum(distances(u, v) for u, v in zip(labels[:-1], labels[1:]))
-        picking = sum(pick_time.get(order_id, 0.0) for order_id in ids)
-        duration = (
-            config.setup_time_per_tour_s + length / config.walking_speed_m_per_s + picking
-        )
+        length, duration = _recompute_tour(labels, ids, pick_time, distances, config)
         lengths.append(length)
         durations.append(duration)
 
-    # Compare with what the Solution class reports, which it computes with matrix D
     lengths = np.array(lengths, dtype=float)
     durations = np.array(durations, dtype=float)
     if len(solution.tours) == len(batches) and not np.isnan(lengths).any():
-        try:
-            reported_lengths = solution.tour_lengths()
-            reported_durations = solution.tour_durations()
-        except IndexError:  # caused by unknown order positions, already reported above
-            reported_lengths, reported_durations = lengths, durations
-        for b in np.flatnonzero(np.abs(reported_lengths - lengths) > TOLERANCE):
-            violations.append(
-                f"Tour {b + 1}: reported length {reported_lengths[b]:.3f} m differs from "
-                f"recomputed {lengths[b]:.3f} m"
-            )
-        for b in np.flatnonzero(np.abs(reported_durations - durations) > TOLERANCE):
-            violations.append(
-                f"Tour {b + 1}: reported duration {reported_durations[b]:.3f} s differs from "
-                f"recomputed {durations[b]:.3f} s"
-            )
+        _compare_with_reported(solution, lengths, durations, violations)
 
     return FeasibilityReport(
         instance_name=instance.name,
