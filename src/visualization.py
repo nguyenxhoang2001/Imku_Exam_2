@@ -181,6 +181,21 @@ def _legend_below(ax: plt.Axes, handles: list, ncol: int = 2) -> None:
               ncol=ncol, frameon=False, fontsize=8)
 
 
+def save_figure(fig: plt.Figure, path: Path) -> Path:
+    """Saves a figure as PNG and closes it, so that it no longer takes up memory.
+
+    Args:
+        fig: The figure to save.
+        path: Where to save the file; missing folders are created.
+
+    Returns:
+        The path of the saved file.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return path
+
 # Figures
 
 def select_tour_for_two_opt(instance: Instance) -> tuple[np.ndarray, np.ndarray]:
@@ -219,10 +234,7 @@ def plot_two_opt_comparison(
         fontsize=12,
     )
     fig.tight_layout()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return path
+    return save_figure(fig, path)
 
 
 def plot_solution_tours(solution: Solution, path: Path) -> Path:
@@ -236,10 +248,7 @@ def plot_solution_tours(solution: Solution, path: Path) -> Path:
         f"{solution.total_distance():.0f} m",
         fontsize=12,
     )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return path
+    return save_figure(fig, path)
 
 
 def plot_slotting_comparison(solutions: list[Solution], path: Path) -> Path:
@@ -263,7 +272,4 @@ def plot_slotting_comparison(solutions: list[Solution], path: Path) -> Path:
     fig.suptitle(f"Same orders, different slotting ({solutions[0].heuristic} heuristic)",
                  fontsize=12)
     fig.tight_layout(rect=(0, 0, 1, 0.95))  # leaves room for the overall title
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return path
+    return save_figure(fig, path)

@@ -25,12 +25,14 @@ import numpy as np  # noqa: E402
 import polars as pl  # noqa: E402
 
 from src.solution import Solution  # noqa: E402
+from src.visualization import save_figure #noqa: E402
 
 # Each heuristic keeps the same color in every figure
 HEURISTIC_COLORS = {"basic": "#257de0", "extended": "#f47230"}
 SLOTTING_NAMES = {"chaotic": "Status quo (chaotic)", "frequency": "Frequency-based"}
 TEXT_COLOR = "#191919"
 GRID_COLOR = "#e6e6e6"
+
 
 
 # Tables
@@ -205,9 +207,7 @@ def plot_distance_and_duration(scenario: pl.DataFrame, path: Path) -> Path:
     axes[1].set_title("Total duration over all days", fontsize=11)
     axes[1].legend(frameon=False, fontsize=9)
     fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-    return path
+    return save_figure(fig, path)
 
 
 def plot_tour_length_distribution(tours: pl.DataFrame, path: Path) -> Path:
@@ -235,9 +235,7 @@ def plot_tour_length_distribution(tours: pl.DataFrame, path: Path) -> Path:
     ax.set_title("Distribution of the tour lengths per scenario (all days)", fontsize=11)
     _style(ax)
     fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-    return path
+    return save_figure(fig, path)
 
 
 def plot_heuristic_comparison(comparison: pl.DataFrame, path: Path) -> Path:
@@ -272,9 +270,7 @@ def plot_heuristic_comparison(comparison: pl.DataFrame, path: Path) -> Path:
     axes[1].legend(frameon=False, fontsize=9)
     _style(axes[1])
     fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-    return path
+    return save_figure(fig, path)
 
 
 # Everything together, called from main.py
