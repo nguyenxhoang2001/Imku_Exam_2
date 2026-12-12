@@ -91,6 +91,7 @@ class Solution:
     def summary(self) -> dict:
         """Key figures of the whole solution, as one row for the summary table."""
         n_orders = self.instance.n_orders
+        distance = self.total_distance()
         return {
             "instance": self.instance.name,
             "date": self.instance.day,
@@ -98,8 +99,8 @@ class Solution:
             "heuristic": self.heuristic,
             "n_orders": n_orders,
             "n_tours": self.n_batches,
-            "distance_m": self.total_distance(),
-            "distance_per_order_m": self.total_distance() / n_orders,
+            "distance_m": distance,
+            "distance_per_order_m": distance / n_orders,
             "duration_s": self.total_duration(),
             "runtime_s": self.runtime_s,
         }
