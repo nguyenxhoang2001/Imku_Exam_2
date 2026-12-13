@@ -157,6 +157,10 @@ class InstanceGenerator:
         """
         if not 1 <= day <= len(self.days):
             raise ValueError(f"Unknown day {day!r}, use a day from 1 to {len(self.days)}")
+        if n_orders is not None and n_orders < 1:
+            raise ValueError(
+                f"n_orders must be at least 1 or None (all orders), got {n_orders!r}"
+            )
         order_date = self.days[day - 1]
         orders = self.data.orders.filter(pl.col("order_date") == order_date).sort("order_id")
         if n_orders is not None:
