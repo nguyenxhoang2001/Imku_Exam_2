@@ -313,6 +313,15 @@ class ExtendedHeuristic:
             else:
                 improved = self.improve_random_tour()
             no_improvement = 0 if improved else no_improvement + 1
+            
+        for b in np.flatnonzero(self.changed):
+            self.changed[b] = False
+            if not self.batches[b]:
+                continue  # empty batches are dropped in to_solution anyway
+            tour = two_opt(self.tours[b], self.D)
+            length = tour_length(tour, self.D)
+            if length < self.lengths[b] - EPSILON:
+                self.tours[b], self.lengths[b] = tour, length
 
     def to_solution(self, runtime_s: float) -> Solution:
         """Packs the current batches and tours into a Solution, leaving out empty batches."""
