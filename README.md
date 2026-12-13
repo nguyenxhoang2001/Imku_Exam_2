@@ -59,6 +59,7 @@ Alle Einstellungen stehen als Konstanten oben in `main.py`. Jede Kombination aus
 |---|---|
 | `output/cleaning/removed_order_lines.csv` | Auftragspositionen von Artikeln ohne Lagerplatz |
 | `output/cleaning/removed_orders.csv` | Aufträge, die dadurch leer geworden sind |
+| `output/cleaning/cleaned_orders.csv`, `cleaned_order_lines.csv` | bereinigte Aufträge und Auftragspositionen, mit denen gerechnet wird |
 | `output/cleaning/overweight_orders.csv` | Aufträge, die allein schwerer als die Zuladung sind (in den Daten keine) |
 | `output/solutions/tours.csv` | eine Zeile pro Tour: Aufträge, Stopps als Gang-Position in Laufreihenfolge, Gewicht, Länge, Dauer |
 | `output/solutions/summary.csv` | eine Zeile pro Instanz und Heuristik: Anzahl Touren, Laufweg (gesamt und pro Auftrag), Dauer, Rechenzeit |
