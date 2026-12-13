@@ -239,6 +239,5 @@ def save_cleaning_report(data: WarehouseData, output_dir: Path) -> None:
         "cleaned_orders.csv": data.orders,
         "cleaned_order_lines.csv": data.order_lines,
     }
-    }
     for name, df in files.items():
         df.write_csv(output_dir / name)
