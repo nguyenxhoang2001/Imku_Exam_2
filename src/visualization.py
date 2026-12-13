@@ -196,6 +196,7 @@ def save_figure(fig: plt.Figure, path: Path) -> Path:
     plt.close(fig)
     return path
 
+
 # Figures
 
 def select_tour_for_two_opt(instance: Instance) -> tuple[np.ndarray, np.ndarray]:

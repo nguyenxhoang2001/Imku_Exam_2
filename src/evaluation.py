@@ -34,7 +34,6 @@ TEXT_COLOR = "#191919"
 GRID_COLOR = "#e6e6e6"
 
 
-
 # Tables
 
 def tours_table(solutions: list[Solution]) -> pl.DataFrame:

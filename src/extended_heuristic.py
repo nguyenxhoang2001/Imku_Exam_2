@@ -313,7 +313,7 @@ class ExtendedHeuristic:
             else:
                 improved = self.improve_random_tour()
             no_improvement = 0 if improved else no_improvement + 1
-            
+
         for b in np.flatnonzero(self.changed):
             self.changed[b] = False
             if not self.batches[b]:
