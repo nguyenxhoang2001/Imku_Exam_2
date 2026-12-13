@@ -20,6 +20,7 @@ from src.heuristic import picking_heuristic
 from src.instance import Instance, InstanceGenerator
 from src.solution import Solution
 from src.visualization import (
+    MAX_TOURS_TO_PLOT,
     plot_slotting_comparison,
     plot_solution_tours,
     plot_two_opt_comparison,
@@ -81,9 +82,13 @@ def run_feasibility_check(solutions: list[Solution], warehouse: WarehouseGraph) 
 
 
 def run_visualization(generator: InstanceGenerator) -> None:
-    """Creates all plots for the small test instance given by VIS_DAY and VIS_N_ORDERS."""
+    """Creates all plots for the small test instance given by VIS_DAY and VIS_N_ORDERS.
+
+    Plots with more tours than MAX_TOURS_TO_PLOT would be unreadable, so they are
+    skipped with a note instead of stopping the run before the evaluation.
+    """
     plot_dir = OUTPUT_DIR / "plots"
-    # Task 5: one tour before and after 2-opt
+    # Task 5: one tour before and after 2-opt (a single tour always fits)
     instance = generator.generate(VIS_DAY, VIS_N_ORDERS, "chaotic")
     nn_tour, improved_tour = select_tour_for_two_opt(instance)
     plot_two_opt_comparison(
@@ -95,8 +100,18 @@ def run_visualization(generator: InstanceGenerator) -> None:
     for slotting in ("chaotic", "frequency"):
         small_instance = generator.generate(VIS_DAY, VIS_N_ORDERS, slotting)
         solution = solve(small_instance, VIS_HEURISTIC)
-        plot_solution_tours(solution, plot_dir / f"{small_instance.name}_tours.png")
         small_solutions.append(solution)
+    too_large = [s for s in small_solutions if s.n_batches > MAX_TOURS_TO_PLOT]
+    if too_large:
+        for solution in too_large:
+            print(
+                f"Skipped tour plots: {solution.instance.name} has {solution.n_batches} tours, "
+                f"at most {MAX_TOURS_TO_PLOT} can be told apart (lower VIS_N_ORDERS)"
+            )
+        print(f"\nPlots saved to {plot_dir}")
+        return
+    for solution in small_solutions:
+        plot_solution_tours(solution, plot_dir / f"{solution.instance.name}_tours.png")
     plot_slotting_comparison(
         small_solutions,
         plot_dir / f"day{VIS_DAY}_n{VIS_N_ORDERS}_slotting_comparison.png",

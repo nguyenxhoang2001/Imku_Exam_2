@@ -1,73 +1,119 @@
-# ImKu Exam 2 – Kommissionierung in einem Ersatzteillager
+# Kommissionierung im Ersatzteillager (ImKu Exam 2)
 
-Python-Programm für das Ersatzteilzentrum der AgriParts GmbH: Die Aufträge eines Tages
-werden zu Batches (Wagenladungen) zusammengefasst, und für jeden Batch wird eine möglichst
-kurze Tour durch das Lager bestimmt.
+Das Programm nimmt die Aufträge eines Tages, verteilt sie auf Kommissionierwagen
+(Batches) und plant für jeden Wagen eine möglichst kurze Tour durch das Lager.
+Alle Ergebnisse landen als CSV-Dateien und Abbildungen im Ordner `output/`.
 
-## Ausführen
+## Installation und Start
+
+Benötigt wird nur [uv](https://docs.astral.sh/uv/). Beim ersten Start installiert uv
+die passende Python-Version (aus `.python-version`) und die Pakete aus `uv.lock`.
 
 ```bash
-uv sync            # Umgebung anlegen (Python-Version aus .python-version, Pakete aus uv.lock)
-uv run main.py     # alle in main.py eingestellten Instanzen lösen, Ergebnisse nach output/
+uv run main.py
 ```
 
-## Einstellungen in `main.py`
+Mit den Standardeinstellungen werden 20 Instanzen gelöst (5 Tage, 2 Arten der
+Lagerplatzvergabe, 2 Heuristiken). Das dauert etwa eine halbe Minute. Die Konsole
+zeigt pro Instanz eine Zeile mit Anzahl Touren, Laufweg und Rechenzeit, danach das
+Ergebnis der Zulässigkeitsprüfung und die wichtigsten Auswertungstabellen.
 
-Alle Einstellungen stehen als Konstanten oben in `main.py`. Jede Kombination aus `DAYS` und
-`SLOTTINGS` wird mit jeder Heuristik aus `HEURISTICS` gelöst.
+## Einstellungen
 
-| Parameter | Bedeutung |
-|---|---|
-| `DAYS` | Tage, deren Aufträge gelöst werden (1 = erster Tag in `orders.csv`) |
-| `SLOTTINGS` | Lagerplatzvergabe: `"chaotic"` (Status quo, Plätze aus `articles.csv`) und/oder `"frequency"` (nach Zugriffshäufigkeit) |
-| `N_ORDERS` | nur die ersten *n* Aufträge eines Tages nach Auftrags-ID, `None` = alle |
-| `HEURISTICS` | `"basic"` (Aufgabe 4) und/oder `"extended"` (Aufgabe 7) |
-| `SEED` | Seed des Zufallszahlengenerators der erweiterten Heuristik |
-| `P_RELOCATE` | Wahrscheinlichkeit, dass in einer Iteration der Verschiebe-/Tausch-Operator statt 2-opt gewählt wird |
-| `MAX_NO_IMPROVEMENT` | Abbruch nach so vielen Iterationen in Folge ohne Verbesserung |
-| `RUN_FEASIBILITY_CHECK` | jede Lösung prüfen und Laufweg/Dauer unabhängig über den Graphen nachrechnen (Aufgabe 5) |
-| `RUN_VISUALIZATION` | Abbildungen der Touren einer kleinen Testinstanz erzeugen (Aufgabe 5/6) |
-| `RUN_EVALUATION` | Auswertungstabellen (Polars) und Abbildungen (Matplotlib) erzeugen (Aufgabe 6/7) |
-| `VIS_DAY`, `VIS_N_ORDERS` | Tag und Anzahl Aufträge der kleinen Testinstanz für die Abbildungen |
-| `VIS_HEURISTIC` | Heuristik für die Abbildungen: `"basic"` oder `"extended"` |
+Es gibt keine Kommandozeilenargumente. Alle Einstellungen stehen als Konstanten oben
+in `main.py`:
+
+- `DAYS`: welche Tage gelöst werden. Tag 1 ist das früheste Datum in `orders.csv`.
+- `SLOTTINGS`: `"chaotic"` ist der Status quo mit den Lagerplätzen aus `articles.csv`,
+  `"frequency"` ordnet die häufig bestellten Artikel den Plätzen nahe am Depot zu.
+- `N_ORDERS`: nur die ersten *n* Aufträge eines Tages (nach Auftrags-ID); `None` nimmt alle.
+- `HEURISTICS`: `"basic"` ist Algorithmus 1 aus der Aufgabenstellung, `"extended"` die
+  erweiterte Heuristik aus Aufgabe 7. Beide können gleichzeitig laufen.
+- `SEED`, `P_RELOCATE`, `MAX_NO_IMPROVEMENT`: Seed, Wahrscheinlichkeit für den
+  Verschiebe-Operator und Abbruchkriterium der erweiterten Heuristik.
+- `RUN_FEASIBILITY_CHECK`, `RUN_VISUALIZATION`, `RUN_EVALUATION`: schalten die
+  Zulässigkeitsprüfung, die Tourenbilder und die Auswertung ein oder aus.
+- `VIS_DAY`, `VIS_N_ORDERS`, `VIS_HEURISTIC`: die kleine Testinstanz für die Tourenbilder.
+
+Ein paar typische Änderungen:
+
+```python
+# Schneller Test mit wenigen Aufträgen
+DAYS = [1]
+N_ORDERS = 30
+
+# Nur die Heuristik aus Aufgabe 4
+HEURISTICS = ["basic"]
+
+# Andere Zufallszahlen für die erweiterte Heuristik
+SEED = 7
+```
+
+Die Tourenbilder können höchstens 8 Touren unterscheidbar darstellen (eine Farbe pro
+Tour). Ergeben sich für `VIS_N_ORDERS` mehr Touren, überspringt das Programm diese
+Bilder mit einem Hinweis in der Konsole. Mit 30 Aufträgen entstehen 5 Touren.
+
+## Ergebnisse in `output/`
+
+```
+output/
+├── cleaning/      bereinigte Aufträge und Auftragspositionen, dazu alles, was entfernt wurde
+├── solutions/     tours.csv: jede Tour mit Aufträgen und Stopps in Laufreihenfolge
+│                  summary.csv: eine Zeile pro Instanz und Heuristik
+├── feasibility/   Ergebnis der Zulässigkeitsprüfung je Lösung
+├── plots/         Tourenbilder der kleinen Testinstanz
+└── evaluation/    Auswertungstabellen und die Abbildungen fig1 bis fig3
+```
+
+Die Stopps in `tours.csv` sind als `Gang-Position` angegeben, `3-12` heißt also
+Gang 3, Position 12.
+
+Zur Beantwortung der Fragestellungen sind diese Dateien in `evaluation/` am wichtigsten:
+
+- `scenario_summary.csv`: Laufweg, Dauer und Tourlängen je Szenario über alle Tage
+- `slotting_comparison.csv`: Status quo gegen Lagerplatzvergabe nach Zugriffshäufigkeit, pro Tag
+- `heuristic_comparison.csv`: Grund- gegen erweiterte Heuristik, Laufweg und Rechenzeit pro Instanz
+- `fig1` (Laufweg pro Auftrag und Gesamtdauer), `fig2` (Verteilung der Tourlängen),
+  `fig3` (Vergleich der Heuristiken)
+
+## Ablauf
+
+1. **Daten bereinigen:** Auftragspositionen von Artikeln ohne Lagerplatz werden
+   entfernt, ebenso Aufträge, die dadurch leer werden. Aufträge, die allein schwerer
+   als die Zuladung eines Wagens sind, würden ebenfalls entfernt. In den Daten
+   kommt das nicht vor.
+2. **Lagergraph:** Der Graph wird nur aus `warehouse_config.csv` gebaut. Die
+   kürzesten Wege zwischen allen Knoten werden einmal berechnet und als
+   Distanzmatrix für alle Instanzen genutzt.
+3. **Instanzen:** Der Instanzgenerator stellt für einen Tag, eine Anzahl Aufträge und
+   eine Lagerplatzvergabe alle Daten zusammen, die eine Heuristik braucht.
+4. **Grundheuristik:** Batches bilden, Nearest-Neighbor-Touren und 2-opt, genau
+   nach Algorithmus 1.
+5. **Erweiterte Heuristik:** Sie startet mit denselben Batches und Touren. In jeder
+   Iteration wird zufällig entschieden: Entweder wird ein zufälliger Auftrag in einen
+   anderen Wagen verschoben oder gegen einen Auftrag dort getauscht, oder 2-opt
+   verbessert eine Tour, die sich seit dem letzten 2-opt geändert hat. Eine Änderung
+   wird nur übernommen, wenn sie den gesamten Laufweg verkürzt und die Wagen
+   zulässig bleiben. Nach `MAX_NO_IMPROVEMENT` Iterationen ohne Verbesserung ist
+   Schluss.
+6. **Prüfung:** Die Zulässigkeitsprüfung verwendet keinen Code der Heuristiken. Sie
+   rechnet Gewichte und Entnahmezeiten aus den Auftragspositionen nach und die
+   Laufwege direkt auf dem Graphen (Dijkstra).
 
 ## Projektstruktur
 
 ```
-├── main.py                    Einstiegspunkt: Einstellungen und Ablauf
-├── README.md
-├── pyproject.toml, uv.lock    Abhängigkeiten (uv)
-├── .python-version            Python-Version
-├── data/                      Eingabedaten (CSV)
-├── src/
-│   ├── data_loader.py         Einlesen und Bereinigen der Daten (Aufgabe 2)
-│   ├── warehouse_graph.py     Lagergraph und Distanzmatrix (Aufgabe 3)
-│   ├── instance.py            Instanz und Instanzgenerator (Aufgabe 3)
-│   ├── heuristic.py           Heuristik nach Algorithmus 1 (Aufgabe 4)
-│   ├── extended_heuristic.py  erweiterte Heuristik mit Verschiebe- und Tausch-Operator (Aufgabe 7)
-│   ├── solution.py            Lösung: Batches, Touren, Kennzahlen (Aufgabe 5)
-│   ├── feasibility.py         Zulässigkeitsprüfung mit unabhängiger Nachrechnung (Aufgabe 5)
-│   ├── visualization.py       Abbildungen von Lagergraph und Touren (Aufgabe 5/6)
-│   └── evaluation.py          Auswertungstabellen und Abbildungen (Aufgabe 6/7)
-└── output/                    alle Ergebnisse (wird von main.py erzeugt)
+main.py                    Einstellungen und Ablauf
+data/                      Eingabedaten (CSV)
+src/
+  data_loader.py           Daten einlesen und bereinigen (Aufgabe 2)
+  warehouse_graph.py       Lagergraph und Distanzmatrix (Aufgabe 3)
+  instance.py              Instanzen und Instanzgenerator (Aufgabe 3)
+  heuristic.py             Grundheuristik nach Algorithmus 1 (Aufgabe 4)
+  extended_heuristic.py    erweiterte Heuristik mit Verschiebe-/Tausch-Operator (Aufgabe 7)
+  solution.py              Lösungsklasse mit Laufweg und Dauer der Touren (Aufgabe 5)
+  feasibility.py           Zulässigkeitsprüfung (Aufgabe 5)
+  visualization.py         Tourenbilder mit NetworkX (Aufgabe 5 und 6)
+  evaluation.py            Auswertungstabellen mit Polars, Abbildungen mit Matplotlib (Aufgabe 6 und 7)
+pyproject.toml, uv.lock    Abhängigkeiten
 ```
-
-
-## Ausgabe
-
-| Datei | Inhalt |
-|---|---|
-| `output/cleaning/removed_order_lines.csv` | Auftragspositionen von Artikeln ohne Lagerplatz |
-| `output/cleaning/removed_orders.csv` | Aufträge, die dadurch leer geworden sind |
-| `output/cleaning/cleaned_orders.csv`, `cleaned_order_lines.csv` | bereinigte Aufträge und Auftragspositionen, mit denen gerechnet wird |
-| `output/cleaning/overweight_orders.csv` | Aufträge, die allein schwerer als die Zuladung sind (in den Daten keine) |
-| `output/solutions/tours.csv` | eine Zeile pro Tour: Aufträge, Stopps als Gang-Position in Laufreihenfolge, Gewicht, Länge, Dauer |
-| `output/solutions/summary.csv` | eine Zeile pro Instanz und Heuristik: Anzahl Touren, Laufweg (gesamt und pro Auftrag), Dauer, Rechenzeit |
-| `output/feasibility/feasibility_check.csv` | Ergebnis der Zulässigkeitsprüfung je Lösung mit nachgerechnetem Laufweg und nachgerechneter Dauer |
-| `output/plots/*.png` | eine Tour vor/nach 2-opt, alle Touren der Testinstanz je Lagerplatzvergabe, Vergleich Status quo vs. Häufigkeit |
-| `output/evaluation/per_instance.csv` | `summary.csv` ergänzt um Tourstatistiken (Mittel/Max. von Länge und Dauer, Auslastung) |
-| `output/evaluation/scenario_summary.csv` | eine Zeile pro Szenario (Lagerplatzvergabe × Heuristik) über alle Tage |
-| `output/evaluation/slotting_comparison.csv` | je Tag: Status quo vs. häufigkeitsbasierte Lagerplatzvergabe |
-| `output/evaluation/heuristic_comparison.csv` | je Instanz: Basis- vs. erweiterte Heuristik (Laufweg und Rechenzeit) |
-| `output/evaluation/fig*.png` | Laufweg pro Auftrag und Gesamtdauer, Verteilung der Tourlängen, Heuristikvergleich |
-
