@@ -229,12 +229,16 @@ def load_data(data_dir: Path) -> WarehouseData:
 
 
 def save_cleaning_report(data: WarehouseData, output_dir: Path) -> None:
-    """Writes everything removed during cleaning to CSV files in output_dir."""
+    """Writes everything removed during cleaning, and the cleaned orders and
+    order lines, to CSV files in output_dir."""
     output_dir.mkdir(parents=True, exist_ok=True)
     files = {
         "removed_orders.csv": data.removed_orders,
         "removed_order_lines.csv": data.removed_order_lines,
         "overweight_orders.csv": data.overweight_orders,
+        "cleaned_orders.csv": data.orders,
+        "cleaned_order_lines.csv": data.order_lines,
+    }
     }
     for name, df in files.items():
         df.write_csv(output_dir / name)
